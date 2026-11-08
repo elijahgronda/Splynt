@@ -249,16 +249,20 @@ pub fn run() {
         .manage(PlaybackPrefsState::default())
         .manage(SplyntConnectState::default())
         .setup(|app| {
-            // First, so everything below is recorded — including a failure here.
+            // Before diagnostics, whose launch line reads the Connect id. Read
+            // first, it found no saved file path, made a random id, cached it
+            // and saved nothing, so this computer joined Connect as a new
+            // device on every launch.
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                connect::set_device_id_path(data_dir.join("connect-device-id"));
+            }
+            // Next, so everything below is recorded, including a failure here.
             diagnostics::start(&app.handle().clone());
             let proxy =
                 tauri::async_runtime::block_on(subsonic::start_media_proxy(app.handle().clone()))
                     .map_err(std::io::Error::other)?;
             app.manage(proxy);
 
-            if let Ok(data_dir) = app.path().app_data_dir() {
-                connect::set_device_id_path(data_dir.join("connect-device-id"));
-            }
             connect::set_app_handle(app.handle().clone());
 
             let handle = app.handle().clone();
