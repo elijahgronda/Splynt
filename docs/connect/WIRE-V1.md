@@ -494,7 +494,11 @@ same on every platform, and the follow scenarios in the fixtures file pin them.
 - While following, publish idle playback with `commitment.controllingPeerID`
   set to the followed peer.
 - Stay attached when the followed peer pauses. Switch when another peer starts
-  playing its own audio after the followed one paused. Detach when the
+  playing its own audio after the followed one started, or after it paused if
+  it is paused, so the newest playback always wins. On 2026-11-08 a Mac stayed
+  on a PC playing in another room while the listener started music on the
+  phone in their hand. A peer that returns after expiring counts as starting
+  then. Detach when the
   followed peer expires, when it starts controlling another device, or when
   the listener picks this device. A peer that expired is not followed again
   for 30 s.

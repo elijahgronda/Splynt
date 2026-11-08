@@ -189,6 +189,11 @@ export function AuthenticatedShell({ library, onConnectionRestored, onSignedOut 
   /// after this. Undefined until something plays here.
   const localStoppedAt = useRef<number | undefined>(undefined);
   const droppedPeer = useRef<{ id: string; until: number } | undefined>(undefined);
+  /// A followed device that went quiet, told to the listener only if it is
+  /// still gone when its cooldown ends. A phone drops off for a call or Siri
+  /// and is usually back within seconds; on 2026-11-08 that put "iPhone is no
+  /// longer on this network" on screen four times in half an hour.
+  const lostPeer = useRef<{ id: string; name: string; until: number } | undefined>(undefined);
   const trackGuard = useRef<TrackGuard | undefined>(undefined);
   /// Resolved songs by id, so a mirrored queue that changes by one row does
   /// not resolve the other nine hundred again.
@@ -1200,6 +1205,11 @@ export function AuthenticatedShell({ library, onConnectionRestored, onSignedOut 
     const now = Date.now() / 1000;
     peerActivity.current = notePeerActivity(peerActivity.current, snapshot.peers, now);
     if (droppedPeer.current && now >= droppedPeer.current.until) droppedPeer.current = undefined;
+    const lost = lostPeer.current;
+    if (lost && now >= lost.until) {
+      lostPeer.current = undefined;
+      if (!snapshot.peers.some((peer) => peer.id === lost.id)) setToast(`${lost.name} is no longer on this network`);
+    }
     const controller = playbackRef.current;
     const decision = decideFollow({
       deviceID: snapshot.localDeviceId,
@@ -1213,7 +1223,7 @@ export function AuthenticatedShell({ library, onConnectionRestored, onSignedOut 
       const followed = remoteRef.current;
       if (decision.reason === "peer left the network" && followed) {
         droppedPeer.current = { id: followed.id, until: now + DROP_COOLDOWN_SECONDS };
-        setToast(`${followed.name} is no longer on this network`);
+        lostPeer.current = { id: followed.id, name: followed.name, until: now + DROP_COOLDOWN_SECONDS };
       }
       endFollow(decision.reason);
     } else if (decision.action === "follow") {

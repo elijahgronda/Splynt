@@ -67,11 +67,13 @@ export function decideFollow(
     const followed = peers.find((peer) => peer.id === local.followingID);
     if (!followed) return { action: "detach", reason: "peer left the network" };
     if (followed.controllingPeerID) return { action: "detach", reason: "peer is a controller" };
-    if (candidate(followed)) return { action: "none" };
-    // Stay attached through a pause, as Spotify does, unless another device
-    // has started playing since.
-    const pausedAt = followed.stoppedAt ?? Number.NEGATIVE_INFINITY;
-    const next = latest(peers.filter((peer) => peer.id !== followed.id && candidate(peer) && started(peer) > pausedAt));
+    // The newest playback wins, whether the followed peer is still playing or
+    // paused. Staying put while it played kept this Mac on a PC left running
+    // in another room on 2026-11-08, while the phone in the listener's hand
+    // started something new. A paused peer stays followed until another
+    // device starts.
+    const since = candidate(followed) ? started(followed) : followed.stoppedAt ?? Number.NEGATIVE_INFINITY;
+    const next = latest(peers.filter((peer) => peer.id !== followed.id && candidate(peer) && started(peer) > since));
     return next ? { action: "follow", peerID: next.id } : { action: "none" };
   }
 

@@ -61,6 +61,17 @@
           "repeatMode": "shuffle-repeat"
         }
       }
+    },
+    {
+      "name": "a buffering device still says it is playing, and its clock holds",
+      "extension": true,
+      "frame": {
+        "id": "phone", "name": "iPhone", "platform": "iPhone", "updatedAt": 808315200.0,
+        "playback": {
+          "trackID": "id-2", "isPlaying": true, "position": 0, "duration": 218,
+          "contextLabel": "Album", "buffering": true
+        }
+      }
     }
   ],
   "commands": [
@@ -226,14 +237,24 @@
       "expect": { "action": "follow", "peerID": "phone" }
     },
     {
-      "name": "a follower stays with a peer that keeps playing",
+      "name": "a follower stays with a playing peer that started most recently",
       "local": { "rendering": false, "hasTrack": true, "inSession": false, "followingID": "phone" },
       "peers": [
-        { "id": "phone", "isPlaying": true, "hasTrack": true, "playStartedAt": 10 },
-        { "id": "tv", "isPlaying": true, "hasTrack": true, "playStartedAt": 30 }
+        { "id": "phone", "isPlaying": true, "hasTrack": true, "playStartedAt": 30 },
+        { "id": "tv", "isPlaying": true, "hasTrack": true, "playStartedAt": 10 }
       ],
       "now": 40,
       "expect": { "action": "none" }
+    },
+    {
+      "name": "a follower switches to a peer that started after its playing peer did",
+      "local": { "rendering": false, "hasTrack": true, "inSession": false, "followingID": "tv" },
+      "peers": [
+        { "id": "tv", "isPlaying": true, "hasTrack": true, "playStartedAt": 10 },
+        { "id": "phone", "isPlaying": true, "hasTrack": true, "playStartedAt": 30 }
+      ],
+      "now": 40,
+      "expect": { "action": "follow", "peerID": "phone" }
     },
     {
       "name": "a follower stays attached when its peer pauses",
