@@ -2233,17 +2233,19 @@ export function AuthenticatedShell({ library, onConnectionRestored, onSignedOut 
     return needle ? items.filter((item) => item.name.toLowerCase().includes(needle)) : items;
   }, [libraryData.albums, libraryData.artists, libraryData.starredAlbums, libraryData.starredArtists, libraryFilter, librarySearch, visiblePlaylists]);
   const recency = useMemo(() => new Map(jumpBackIn.map((item, index) => [item.id, index])), [jumpBackIn]);
-  const itemCreator = (item: Views.LibraryItem) => item.kind === "playlist" ? item.playlist.owner ?? "" : item.kind === "album" ? item.album.artist : item.name;
-  const itemAdded = (item: Views.LibraryItem) => Date.parse((item.kind === "playlist" ? item.playlist.changed : item.kind === "album" ? item.album.starred ?? item.album.created : item.artist.starred) ?? "") || 0;
   // Pinned rows float to the top of whatever ordering is in effect.
-  const orderedLibraryItems = [...libraryItems].sort((a, b) => {
-    const pinnedDelta = Number(pinned.has(b.id)) - Number(pinned.has(a.id));
-    if (pinnedDelta) return pinnedDelta;
-    if (librarySort === "alphabetical") return a.name.localeCompare(b.name);
-    if (librarySort === "creator") return itemCreator(a).localeCompare(itemCreator(b)) || a.name.localeCompare(b.name);
-    if (librarySort === "added") return itemAdded(b) - itemAdded(a);
-    return (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) || itemAdded(b) - itemAdded(a);
-  });
+  const orderedLibraryItems = useMemo(() => {
+    const itemCreator = (item: Views.LibraryItem) => item.kind === "playlist" ? item.playlist.owner ?? "" : item.kind === "album" ? item.album.artist : item.name;
+    const itemAdded = (item: Views.LibraryItem) => Date.parse((item.kind === "playlist" ? item.playlist.changed : item.kind === "album" ? item.album.starred ?? item.album.created : item.artist.starred) ?? "") || 0;
+    return [...libraryItems].sort((a, b) => {
+      const pinnedDelta = Number(pinned.has(b.id)) - Number(pinned.has(a.id));
+      if (pinnedDelta) return pinnedDelta;
+      if (librarySort === "alphabetical") return a.name.localeCompare(b.name);
+      if (librarySort === "creator") return itemCreator(a).localeCompare(itemCreator(b)) || a.name.localeCompare(b.name);
+      if (librarySort === "added") return itemAdded(b) - itemAdded(a);
+      return (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) || itemAdded(b) - itemAdded(a);
+    });
+  }, [libraryItems, pinned, librarySort, recency]);
   const sidebarLibraryItems = librarySearch ? orderedLibraryItems : orderedLibraryItems.slice(0, 600);
   const showLikedRow = !libraryFilter || libraryFilter === "playlists";
   const likedMatches = !librarySearch.trim() || "liked songs".includes(librarySearch.trim().toLowerCase());

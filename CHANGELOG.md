@@ -22,6 +22,10 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
+### Unreleased
+
+- Library ordering stays cached during playback and updates when the library, sort, pins or recent items change.
+
 ### 1.2.0, 2026-10-06
 
 The queue finally works like the iPhone app, plus a bunch of stuff that was
