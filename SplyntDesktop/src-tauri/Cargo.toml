@@ -33,6 +33,10 @@ tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
+# Keep Splynt debuggable without generating debug symbols for every dependency.
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

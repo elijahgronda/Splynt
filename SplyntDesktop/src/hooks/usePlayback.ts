@@ -596,27 +596,47 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     return () => { active = false };
   }, [freshElement, index, mirroring, nextIndex, options.crossfadeSeconds, options.gapless, queue, repeat]);
 
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      localStorage.setItem(storageKey, JSON.stringify(persistedRef.current));
+  const lastCheckpoint = useRef<{ key: string; snapshot: PersistedPlayback } | undefined>(undefined);
+  const persist = useCallback(() => {
+    const snapshot = persistedRef.current;
+    const previous = lastCheckpoint.current;
+    // Queue and context edits replace their arrays. Compare references and
+    // scalar values before serializing a potentially thousand-song queue.
+    if (previous?.key === storageKey && Object.entries(snapshot).every(
+      ([key, value]) => Object.is(value, previous.snapshot[key as keyof PersistedPlayback]),
+    )) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(snapshot));
       localStorage.removeItem(STORAGE_KEY);
-    }, 250);
-    return () => window.clearTimeout(timeout);
-  }, [contextLabel, index, manualQueueCount, queue, repeat, shuffle, storageKey, volume]);
+      lastCheckpoint.current = { key: storageKey, snapshot };
+    } catch {
+      // Keep the previous checkpoint so the next save can retry.
+    }
+  }, [storageKey]);
 
   useEffect(() => {
-    const persist = () => {
-      localStorage.setItem(storageKey, JSON.stringify(persistedRef.current));
-      localStorage.removeItem(STORAGE_KEY);
-    };
+    const timeout = window.setTimeout(persist, 250);
+    return () => window.clearTimeout(timeout);
+  }, [contextLabel, index, manualQueueCount, queue, repeat, shuffle, persist, volume]);
+
+  useEffect(() => {
+    // Only advancing local playback needs periodic checkpoints. Pausing
+    // saves immediately; queue and settings edits use the debounce above.
+    if (!isPlaying || mirroring) {
+      persist();
+      return;
+    }
     const interval = window.setInterval(persist, 5_000);
+    return () => window.clearInterval(interval);
+  }, [isPlaying, mirroring, persist]);
+
+  useEffect(() => {
     window.addEventListener("beforeunload", persist);
     return () => {
-      window.clearInterval(interval);
       window.removeEventListener("beforeunload", persist);
       persist();
     };
-  }, [storageKey]);
+  }, [persist]);
 
   const playQueue = useCallback((songs: SongSummary[], startIndex = 0, autoplay = true, startPosition = 0, label = "Queue") => {
     if (!songs.length) return;

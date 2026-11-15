@@ -1,0 +1,6 @@
+{
+  "rust-analyzer.cargo.targetDir": true,
+  "files.watcherExclude": {
+    "**/target/**": true
+  }
+}

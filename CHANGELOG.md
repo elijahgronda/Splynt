@@ -24,6 +24,7 @@ First version of Splynt in the terminal!!
 
 ### Unreleased
 
+- Playback stops rewriting its recovery queue while idle and saves the playhead when paused.
 - Library ordering stays cached during playback and updates when the library, sort, pins or recent items change.
 
 ### 1.2.0, 2026-10-06
