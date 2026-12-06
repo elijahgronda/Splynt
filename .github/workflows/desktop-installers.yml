@@ -79,7 +79,9 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: lts/*
+          # Pinned. Node 26 ships a built-in localStorage that is undefined
+          # without --localstorage-file, and it shadows jsdom's in the tests.
+          node-version: 24
           cache: npm
           cache-dependency-path: SplyntDesktop/package-lock.json
 
