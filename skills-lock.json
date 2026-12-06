@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "source": "https://github.com/full-stack-skills/tauri-skills",
+  "revision": "77b57c4913873a0f8cab7db45116038dc18a27f0",
+  "algorithm": "sha256",
+  "skills": {
+    "tauri": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "cd6bb140eae9bb65c8f64c48fea3e12a949d0d5ce65a254f748c2230936a7f8a",
+      "agents/openai.yaml": "6cf6880497eb5b8b1f5d2e20577855f58ec0a68271c81e1a7a3ac8cabbc43e31",
+      "api/commands-api.md": "4ff729afacf82029694dfc3715414a3235be2243d3272f8ac5c9fb6e40ccaf54",
+      "api/config-api.md": "c330a8a5395c38c9ee9da075ffc4be0e7296dfcdd591394c0e6b2b23be23b219",
+      "api/events-api.md": "41b9bfe9f77cdd8f09d4c4048beacd1f6c28dcf641d8a28586f51eb7ae8f6e4b",
+      "api/filesystem-api.md": "71a0d4fd4f0e47e71d39c76442a94f4d6dfd85a1cbde7f6df999d567a6cfc60d",
+      "api/tauri-api.md": "f0ba1851292482c7aa27891b153aed5092ee194ab544023e22a626c4d48a16b4",
+      "api/window-api.md": "f9ad6a9ec6548f7e63338c8a0ee62ddbfbe914fe1dbd2ff89e595c0cb8514768",
+      "examples/guide/architecture.md": "12c71aa983823453dc0b733ea1208124c4a7c35ec01d56364f49dbaa4928c68d",
+      "examples/guide/backend.md": "cd7b770e33a85527f66c9e066926de9c3c48f6e053ff5fa6fec4be3c0022fc65",
+      "examples/guide/build.md": "ac41bbf213db2913a7475b26a738c0d39222901cdbba8451b9d281409e1472b8",
+      "examples/guide/commands.md": "3bd652598450ab81355399b95bdbcfff9ffac5d8d49332f7396994a33ecab0e7",
+      "examples/guide/configuration.md": "d2e8c404f239414d3b89ab7df00d98ce91ab1c65383fad149613fd2d3f47a25e",
+      "examples/guide/events.md": "437c719ea3f47bc6a87301957002f4726e8abdf26470237ea1f3c63cf6b20a0c",
+      "examples/guide/filesystem.md": "355c322ed0d481b45d46ef8a53e4f23024aa5a0450a5095c2cfcfa6e9cd06b7a",
+      "examples/guide/frontend.md": "31659e150dad866dd99efb44590761092e0b5b35558392096aa465d9db1067a8",
+      "examples/guide/window.md": "e8eaa0e0ec20781d22b7488e88b19f883339d26d933c77f91806fe6f55f4f5db",
+      "examples/reference/cli.md": "56884e6032576514ecd133e11d816a1f44d1f99851f77d0d84396a1cf0286d28",
+      "examples/reference/config.md": "6f62d9dca8b824ff147092c419245db281df9d69b380b395c2e4c91cba4feb34",
+      "examples/start/installation.md": "ca7e6111dbfdf91e5504f42107b0783e1a8173966be80465f9cdeb7506416366",
+      "examples/start/intro.md": "f8bd6cbd6a92490d491c588f582e5e41cd9944fd93f3e494ef698e8bd606d99c",
+      "examples/start/prerequisites.md": "e53a4a627e5f3100b69b1b2af049a228fdecc0cbd8bc3357740593d9ea242362",
+      "examples/start/quick-start.md": "0c1be684399f8977aa7fb26b55b3f67f0fd41effd1980de442e4af8bf3b52511",
+      "examples/usage.md": "22319b014755c7ef7e2c645a0f5c7e7a6f4ccd836c1578a19c87e0d735aacba0",
+      "templates/command.md": "6f6bc8cca3161b38b5c96d0bf3f050852c3cc929f69a7939cd5f599acbf919c8",
+      "templates/configuration.md": "122f2431ea99da7f5f4d105cbc0adab8604133c899198c4da4b7925a5e2d129b",
+      "templates/event.md": "9c4f4c90bd2948bf0c0fa9ecc6d1ef4c24fb38f0668c4ae6dc3beb8b7e4fb1c6",
+      "templates/installation.md": "5ea43981f21d2a2268c05060d047ac16dee50063cf9e66823bb21cad87eccb9c",
+      "templates/project-setup.md": "ad7b5eee5e4c22f8ba3cdc33736107fe3ae1b88fbc8de8f2997906787cc66f9d",
+      "templates/window.md": "3c1c68ac265a1ff1d79b553b5f1754b4f684c533b195615adc77118e7e396b6b"
+    },
+    "tauri-app-autostart": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "20aea3e7fee5df04127193dc4fdf4f00b59312f72362ad5fafb2eff6789a9c41",
+      "agents/openai.yaml": "332a3c879de2f829ea86dd935d150d939fef75eb5b52be118bbf8f3f0600bc85",
+      "examples/usage.md": "8346bd8d1ccacf1cf79ffe47823c654dd374344f4b0b84fcbf3ef02cb4fd35e3",
+      "templates/capabilities.json": "34f1964dbd03a80a54df79e3765ac92f75459d5cb0768bc2997c57158c85f9d4"
+    },
+    "tauri-app-barcode-scanner": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "ff6b171f20a81e0afc6ef5bbd5de077a0db65db9af1d1afe9d5ccdbc1b2b1cdf",
+      "agents/openai.yaml": "509147d020f8bbd665ba897d6783a00c17282a6b8a9cdc89b283f5e3bc23834e",
+      "examples/usage.md": "5c96ef4a9fd43c0e17dbaa87dec7eff72190b80f99d3e5ddb3354fd6f0fd556f",
+      "templates/capabilities.json": "906ab8767a7a048ed1bc915eb2b29079519be08a32f22d4f5502fe0acd1f4c27"
+    },
+    "tauri-app-biometric": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "7bed800c02206aad37343549a0a069c773467ec4ef72ee7ce8f6395b1984fcb2",
+      "agents/openai.yaml": "a538f40fa0e505fa995a8bb78fcd8ae533d680744a8b2c0a4604fd305c697fd8",
+      "examples/usage.md": "4d847c6adb0bea5f7e9376b9715b6591a9bde4bca10b6733a65e92170acb9ef6",
+      "templates/capabilities.json": "a429f998bc07720f5a9d93d79752230b563a1639d622bf788535cc126ca51eda"
+    },
+    "tauri-app-cli": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "e43fa03d1a844e5c44fc1107a5d56a12a5c8f81bcc33d62bba6c6aa8a565cf56",
+      "agents/openai.yaml": "8c173d16357d63d218a8fc6266aa972339f6f64b7d3332407af67339e151f9dc",
+      "examples/usage.md": "da51ed034fb2cdd5985fc414ecf4d224784317c19077afbcbf03687718dbe30b",
+      "templates/capabilities.json": "817e6608e1880b0f3adb93dd4a16762882b395ab21e224488a691060e004ba3a"
+    },
+    "tauri-app-clipboard": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "5784569040b1e89ab93a18f47c48a2328f6e1ed57e45c2a14d3f37ea9cb5ea31",
+      "agents/openai.yaml": "af7ad4fd949d4c0ae20ad8922c977f4836539a1f62b734aad3d13894a7045990",
+      "examples/usage.md": "de866c8d326ca5aee5e40f323a87d3f6abfce107519ea503bfa8480ac7c47ef3",
+      "templates/capabilities.json": "8cb18af67eb9d41d66fd83328a28b4bd38bde2752474ee51a0d46bf48724dcc8"
+    },
+    "tauri-app-creator": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "8af3dacdf67f16de0a25c9773f2419313d39939bc5a3efc9d455a78a48840631",
+      "agents/openai.yaml": "c6dde5e8e2f2e2fd42d2cd5542c3cd52475ca84fceae632deca3351e847732cf",
+      "examples/basic.md": "9833a9acd72109d3c066855d5556a7a5a7ffaa023d1461212cb732cd2d4b1ea5",
+      "examples/usage.md": "65b976395695bffb3cb45ae98e502f6e9c199c1be141fbd1e5fc0bdf8ba22b0a",
+      "templates/basic.md": "abb04744db8e5e2eaebc1d11904d71d33922f50a92bed029084e2cc9b1150eb7",
+      "templates/capabilities.json": "5a0f33c760a0f5d80b2ac2a7a3f0a819a1d6183028d59fde02d93c23a6d92dd8"
+    },
+    "tauri-app-deep-linking": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "0256c6d818587390f1efb7b9bbafbbc64fdef7b4f6be0f7861c75023b52498e0",
+      "agents/openai.yaml": "c8454f0f11eae445fc48f7fee87daac5eaa6fb9ad5b25b2d67b1d26902493651",
+      "examples/usage.md": "24f591631c982953c0159ff51351804d512daf527df5188decdbe96a2861d362",
+      "templates/capabilities.json": "90d94a15108705d49b793e7c2d906b26f2a4df442fbf95b094e270055b51b870"
+    },
+    "tauri-app-develop": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "72924f0dc676d56ad8aa52bb060d0da2235b00d97143d52b0a53c92609b2d4d8",
+      "agents/openai.yaml": "c9729a96bc15b1981209b839debb6ea9d06298893e394dba6fde85a50a957c46",
+      "examples/usage.md": "2a3e2b881bb8598287647f5d7a380a2854a79988b48c2a7bb51e524a38f37f94",
+      "templates/basic.md": "e0e5468356a422cfab515c2c3c191c248d2e70791a8d9b745d3d2276fb7ed462",
+      "templates/capabilities.json": "562bd0ac187786af3e5ac4e9a88308ed89d0a497b58f60791ee466137cba8298"
+    },
+    "tauri-app-dialog": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "d3f980452b058e7b69ecf68fa150fb62db5fd7a6c3106ed34b62a47afdcafb56",
+      "agents/openai.yaml": "8833814b52485390ba3b69c5d917fe70b96b794501bb9a9d2e3f9f3fb7c9cf07",
+      "examples/usage.md": "e7b5087db6c0579e90ec4505795eae6d265731b2e7f150246d4568bc4c82020b",
+      "templates/capabilities.json": "5a1f5fa6b994b86f9cfc5d0b5f61801e100f85a534b24d63ce57889fbaf5c2b8"
+    },
+    "tauri-app-file-system": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "586e12a57bb6870fb38cc420507bd79ad14e6b0c69816c9c7df7ffadc669dbce",
+      "agents/openai.yaml": "ef5739b654b926e018a5bd2dfc321f8f0894d5ffe91735d5e6df70e806760ceb",
+      "examples/usage.md": "fd9d8f99873698e8056138e8880fd6d7140d1243ea20f4b6ecd488ce38e25f83",
+      "templates/basic.md": "2d30fbfef8bb404d38b2a8f35e546bf49f4f4fac9f2e6372fe85620527ee75d9",
+      "templates/capabilities.json": "777666a5e33ab4d8f212882ff32099018d8c17f33a71c00cd199e3e0caef5dfd"
+    },
+    "tauri-app-frontend-selection": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "8246be317edb11fbe742858974f1b5fac73a98fdd97c50f9e2a430546b13f99b",
+      "agents/openai.yaml": "35d39bb867521fca0901fffe5fe184a5259e741cf531efea876e00de09ffcf60",
+      "examples/usage.md": "df921f56e9c1a6fe141c61ea4f77c9f6ca132a59c3525dacf4684e43567e91d6",
+      "templates/basic.md": "194417fd7e04ce5042c41f9ceef50a8f5d088349a753630a663264d14c8b83fd",
+      "templates/capabilities.json": "1e214e5a775db0c91cb1e0d94a090b2d925707d909e33d7b97d756136cc55d9c"
+    },
+    "tauri-app-geolocation": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "67011005f153a3e9ae7f1c64e13dbdc748fa7f35a57e22ab5483c79c8b268c5d",
+      "agents/openai.yaml": "2a50aa50fc49f4be70d286272e9834aa3fdeb8388b6cf160ffe31c713ed50f43",
+      "examples/usage.md": "15c1c6aaa307d0463ed7cf47ccd2a3a5dc27a1be516d8e50bb5fd421b46b6b74",
+      "templates/capabilities.json": "d07c332972252bc3662b9a7a2acdb3d3e88aefd6fdbf9889a09c0720e10c7965"
+    },
+    "tauri-app-global-shortcut": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "c943be19eed9593ccadb0ca5890cbc6d97953b9e23335fddd1dd40bc1ab25a7a",
+      "agents/openai.yaml": "4a4ba052d46b2da9ef4826913c7d9bb2255ab4e8f90fbc39e345087fe45a94c2",
+      "examples/usage.md": "7df93a3e25f0f3c2868052f095b8309bd51b00e488280e1edb96320b56ac986d",
+      "templates/capabilities.json": "da6afe7c4f054fd6d163d029efbe86ecee26ffe63cc4bef471791a7e0e73bcf8"
+    },
+    "tauri-app-haptics": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "665f5ec0205063a85ffb5830359b41f232d62a0b346994ee9fc018bbfdd3075a",
+      "agents/openai.yaml": "01d9e5cf73cedb79a23b0c9994a513e0954e550e12352c5fe2907c99c7f5fda0",
+      "examples/usage.md": "48b836fc559c3ac2dfe306184b9a285f3113509306ca53bddec77b8561f71c7a",
+      "templates/capabilities.json": "3bba35e0bbd2b155da65ec073bfcf9a1799139b4d25ff4c3d924acf261e05abe"
+    },
+    "tauri-app-http-client": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "f935980aa8a23c756242482c4cd0142c40fde98710ff84dc0966152d4c36c1f5",
+      "agents/openai.yaml": "7d4b9b6e29129ba07e88730be51c0b1a92d70a1a5f0fd536c24b1c598fc5bdca",
+      "examples/usage.md": "1dafd4650ef59cc971f9dba7019cd7bc107e49f5eda899b981b2dc6692bd9d51",
+      "templates/capabilities.json": "86d30da1ed558f04d9f64bbfd6875bfff9a849ca810324095c58dda6e0810677"
+    },
+    "tauri-app-localhost": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "0ea440b26082327bfdd25bd67369d9fdb93df5ee8f0ee46491b0c3277f5d5e74",
+      "agents/openai.yaml": "b91a3cce01dfb1db9d4f4f09dd1045e726dd0f8388c621f7ae2c3d41c859b337",
+      "examples/usage.md": "2257fdc66a86043927bb4deb34b6116b00c29eec36106f237a2eada5bc65992b",
+      "templates/capabilities.json": "9e8a631289577ba4d13ada5214e61616ac596aa4bf3d350538fb3c8dda4a31d3"
+    },
+    "tauri-app-logging": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "e6bdac5884eb88a57ee9f6ae4a6ffc970f6b9dec702d2b98ea84e0999d18e69d",
+      "agents/openai.yaml": "48a0d62c5dcc13dbab9d23ea626c225086d585b3aab21709497514b14064b054",
+      "examples/usage.md": "4700e9a9abf88d66ff6d56f486861ef51005182d8cb4c542dc3b1da700059ac5",
+      "templates/basic.md": "61862522693d0b0aa56ae8abe4d88b9353ca197162fd921cf1e3d0f116f76f2b",
+      "templates/capabilities.json": "5459d20875afc702e64bc602dc243d7b47f02f6931559adfb7aff5760472a3d4"
+    },
+    "tauri-app-nfc": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "7bac1c7ede3eec4f101c20cb740777970135cc9e7bb406529e0fa4b7c6c4ca1e",
+      "agents/openai.yaml": "e8551209b948c44a15759c5b1985dadd100ee62d8a21915f8dbbb71f67f02b89",
+      "examples/usage.md": "d46382ec48c93e58d068c6dc3d4200052e202989cecd1fadaf77744a9388cb47",
+      "templates/capabilities.json": "a5d2a9008aa241b57dc9c8dcde26408a2a7f6505be3518d50984399a4a4170d4"
+    },
+    "tauri-app-notification": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "18c4007c302c01fb37e19dd041e7d48185bde65461e1ae1390eee3b9ffa242d3",
+      "agents/openai.yaml": "8f6454f94857ce8a2db738ec4011efc6d92fe00be05330b5fdb584b0b8c34d38",
+      "examples/usage.md": "0c56aea62aa453d54cfc55c50e2cedc490ed026ef9b3d07d15c66c2a4b1e9243",
+      "templates/capabilities.json": "fc19711c781d54404e2c6a00024fdb63c1624c59234f5e068d498a7b20dcd919"
+    },
+    "tauri-app-opener": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "821ec6343ca7abfbb0c80f258874e6d02f2819ab68dfc08aac18eac495a9cb8f",
+      "agents/openai.yaml": "52219f4658a0296f26454bc145973ab1894fec93c3f399d5d2271d53b1111c40",
+      "examples/usage.md": "35d6b2a196ff655e39ec15455a92eb02fa3c0f9c5e6161615f4f77736e0cb7d1",
+      "templates/capabilities.json": "41781e2b7f981962806363f25fe772c057be64fb1ac9ad0b7e3390cb47c8c3ec"
+    },
+    "tauri-app-os-info": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "493b032ceb41cd6c7be79a1349ef9f1de18a6e10f1d1a7bd37443b92586a1294",
+      "agents/openai.yaml": "c2a7f90cfb89a03f326aad4a1efb02ce93b8ab74678620e909873f0a0115e003",
+      "examples/usage.md": "11e4731841efa4cd67496aba67d6bcdf76bbf0590c191fc0640d19a0b3df6c7a",
+      "templates/capabilities.json": "78d8501c256143a3282fdc4a0dcbebdae23f0c411d7489159aa058a68c227dbe"
+    },
+    "tauri-app-persisted-scope": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "8597db59ddde6d7f6901caad65f918070e875e540c083f34e35ab2acb729d91b",
+      "agents/openai.yaml": "4c091db4f9ba0c5efd798cc059d396475288bd4f736d29f1884451c739a2ffce",
+      "examples/usage.md": "19c3920289555122e4886167be428dc52f5e6b98b784da87627d672724791fa4",
+      "templates/capabilities.json": "22f84706f4ed91778b80505469e4f8c25a1582884dcf261024d9dfe9f7e3e3fd"
+    },
+    "tauri-app-planning": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "7b390d4c774edb51a24062c4265f321ef6c069182d92709f793efde4849fd18e",
+      "agents/openai.yaml": "19f7242cf95e0e866d4d9006aea87d86b0c932e11cf415f20061e2b31567abbd",
+      "examples/architecture-patterns.md": "c73a70b51a50efd16db605383992e3902c91c33f89d03c30463c7ea2209789a0",
+      "examples/usage.md": "f637a69e49f89f1c27e953611428de546252b422f240703dd7e3ae0e237ed4b6",
+      "templates/project-plan.md": "7f1645c9730a6e38ec21a5c62c061ac9bdac5de474e06ef6dc02e72a9e64186c",
+      "templates/todo-list.md": "fc721e545dd60268fab27e05c6c8e3b93d03c0d906a3c8df8bf726d3125342f4"
+    },
+    "tauri-app-plugin-permissions": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "7678197e19b8c160feb1e54291cbc352a445ebf18bfde24db5eab14c24f9da5a",
+      "agents/openai.yaml": "8a7d4b7fbb8540957515666c5fbd09d2188aa51c8487152f932cbcfff0f1f086",
+      "examples/usage.md": "330cd5116310a068ee847092435f70c4bc4f18aca21038399c410dddaeaababd",
+      "templates/capabilities.json": "3adb1dce99cc0082e3ed27b774e6e616df5a5d8d5cc3cdc686fc37d7c040f07c"
+    },
+    "tauri-app-positioner": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "dd89f3c4881a39257d9cef980543dc683c2f0ce666ce322db9bc90bc6198eb67",
+      "agents/openai.yaml": "859bc3132fb70f90790e7b70fbfe24062fe2b0bc0359a57c939f5a5db7862664",
+      "examples/usage.md": "6c9c2c89af1cd3c193dd3fdab6ad10529aa23ee49045ff527db982364fdabbd5",
+      "templates/capabilities.json": "2cb62a03294cb4f7f5c8dd67c1e9591e2e2d41183e6284df068210071d07781d"
+    },
+    "tauri-app-process": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "ac624744e842d42f97381e5910bac9d9835e0ac505224f0d73cf210e344044be",
+      "agents/openai.yaml": "5a57682ca44edb4e58e6fc81ba0d983487be717de10326f618885a8a2d1c8322",
+      "examples/usage.md": "51fa3c607493ee31aa2142da72038f103f752e8d79754cfcd90751daabcbff61",
+      "templates/capabilities.json": "f4b6d010b23230607c53c9068deaa9e14c5042d27327e1c560798ff582019016"
+    },
+    "tauri-app-shell": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "c1ec443bb140974ed77a34fd4eedfde0c8494349dae21f98c6d6ecf902c8afb9",
+      "agents/openai.yaml": "4fe35f2d7d8e34f17ae11a806db6433a371f165d47090ff58184cf189fd46427",
+      "examples/usage.md": "3d19cf68937e76060179f8307a87c1bb21f17c7947f4bc130a51a016aeb11003",
+      "templates/basic.md": "13c2ebf03c774a04615785a7a11cbcf2e7cbf77251cc159cc6d490d88a62a86b",
+      "templates/capabilities.json": "3941431e1424e2443e88ed4afa1c5980b6e2c1ce32e751cae19152773ac7e7f8"
+    },
+    "tauri-app-sidecar-nodejs": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "4a57a385620dd0330738aeeb527ffb40de8272b808c31781dcad91efb72c488e",
+      "agents/openai.yaml": "e93155be7cd91c0adb9123374cce41b34ee60aca11bbd0a3e4b256045cb21643",
+      "examples/usage.md": "37c29719cb5c3f5c677e8eaffbc84ab60cac4746233c6d1ea9edb1a11a942a4f",
+      "templates/capabilities.json": "c743058956c02a45faf5c2f1305354783fbb2bc2b220dd17195982ab92602390"
+    },
+    "tauri-app-single-instance": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "fbe675096a91c09271859cf6366b53d2e071b59e8932f1c7e00e9ccf8a4b2975",
+      "agents/openai.yaml": "decf07bb34b11ae2863cf450754cad92307f0cb6114bc2582e838ae8d8fa4b82",
+      "examples/usage.md": "3e55e99f2a62364ca7691368f5143bf252b7afda899b7d9f8cbfb9c040b9a88a",
+      "templates/capabilities.json": "6cc563a3ac86f45c6ad6f96238c369f7ccb6675010b16cb11b168abae7322124"
+    },
+    "tauri-app-splashscreen": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "786deac279519d7fed3909a1fca9deca1f976506f3136e0ac6a09a281c9c1382",
+      "agents/openai.yaml": "1fdf52bdf532398bc25fe08759274639d2ce9440c0ffee882c3a89f79171f1b0",
+      "examples/usage.md": "2d1ea66df91cc35d084d96ed43808fa760c9b16ac4c15048715e29d0ce2d2e30",
+      "templates/capabilities.json": "44d8ab150cb5898f7ec1ca294d3d03dad9b9ebeeb1b70cc7242af0cf5ab81138"
+    },
+    "tauri-app-sql": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "61f95075d53499885f65ca28260bdf21bc099963fe69f45f48374cb5e65b30f2",
+      "agents/openai.yaml": "2043ece6b77e9e729b81b1c51fb8ee384c1c9bf68d55b8c3588e5df60fa2aa6b",
+      "examples/usage.md": "d9d6081cc6eb130360576c98331ba608744029f27cdc7f267eb3e070d37990db",
+      "templates/capabilities.json": "88265707e38265bd89813d2e7754a3f586ee2bd4c4e0094653979e68ccded328"
+    },
+    "tauri-app-store": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "1644f75c01a94cc35d260f858277b92023e3bc81f66c42140a8f91681c3044ee",
+      "agents/openai.yaml": "dd5e44e928e84096048f53b75d9807146665c1d040e06df8e015ebc06d5cc7b9",
+      "examples/usage.md": "76d067a040bae1a1b5ccd036fde192038d474ff48116af7b697a1458a4d4de49",
+      "templates/capabilities.json": "e83c69f148e67bfa6f65725fa946360fabab30b7faf91585532d1d43945332d2"
+    },
+    "tauri-app-stronghold": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "735ea0f001184e3abf95456c40c6a2c1cadfe2b6ca946890fd01da2c572d9b7e",
+      "agents/openai.yaml": "fe3c7d05933587cb288b67b3f83ae7dfd0d0ccd50d05c246d8f6c3b6db6c3f07",
+      "examples/usage.md": "00132410a0c14d8ade2e208e364763241b176e7179c44d4876a4426006883c39",
+      "templates/capabilities.json": "10982d6796e36d58ed492144359b5492730386bba584fcf8a758c55485c6f6ae"
+    },
+    "tauri-app-system-tray": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "de5d4b829e830306843d3eba44bdb20051db207981629dd312a5ff489aeff343",
+      "agents/openai.yaml": "8f4171290e0560534195e698e14825f6e5b0fbbfeae84b641880a327035ca60e",
+      "examples/usage.md": "1a9c181dfc4798d0727dbddaf6086c4b2799e6ec62e3c3715442ee60cabe8317",
+      "templates/capabilities.json": "119d2cd9a627dc8126e8db49532754df6a73bd1c34d5cf03d682e344802440b1"
+    },
+    "tauri-app-updater": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "39ddbcbe24ebb61f368968b370951ee27f5548426cd8d303bc0815e890ea5592",
+      "agents/openai.yaml": "7858474de0e12293a9b4020c0d7191711d5535444bd48d25a85b88d2ec508ea9",
+      "examples/usage.md": "fe1ff900151d2ba1d9e3ad83aa2b4bbc8ff9f1b77df3484aa9535ca9b3c62560",
+      "templates/capabilities.json": "0437d7e1c62b2af357b028ee0905cb6e3fa01ea4f12412ac55579e98d3aff474"
+    },
+    "tauri-app-upload": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "c977c581a537354dcd17c252be9c590128ab2115281c9fa686b78e4d3326f25b",
+      "agents/openai.yaml": "ae22ecd8d006fce1f6d95cc679e3c4934f3f85925b42c793b1535aa3b6c1c6b4",
+      "examples/usage.md": "e15f3ebeec92e29f9750beb779b414b8471c9188f1ab0c7587c38dca656b9cc8",
+      "templates/capabilities.json": "b8a59e4c4d5c8ae84990fbaf87ca171fc511c988e685b21a21db8cb05e748cef"
+    },
+    "tauri-app-wasm": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "f2f90173fde116dc2776999477d703efadaa4bee44adec199a5b34f8faad8689",
+      "agents/openai.yaml": "404d0a2662b687a9f9074ed83f760e43f5299432fd2c0e67f79268f5a15d229b",
+      "examples/usage.md": "13940fc5d2ac73d110591e73876804dbf89641c9a0b1bb73ccd01ad2b4014f1b",
+      "templates/capabilities.json": "407b566a9ba9df567629e9df6c3ddb91a36032eb0aac650b547924ac42d2ab40"
+    },
+    "tauri-app-websocket": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "ab319388ded24eaa51424626bbb39fe05787fbb5866d5858836668522fd5cb1d",
+      "agents/openai.yaml": "7ef6d61a444d592a9e01c92433cf51983694bb87129248ea2948656eb057a11d",
+      "examples/usage.md": "62e0905f362a055a9f6db26eca47445f333e3cc56e1d81a10b4be055da1a5f59",
+      "templates/capabilities.json": "697ad03efdfa1d3732ab676cd6f042255d6923e6307913ab84418cbe5ad0d649"
+    },
+    "tauri-app-window-menu": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "f6553ec57e69e7248b4d68875b457f00f34533724a3196c329818e722dfa4817",
+      "agents/openai.yaml": "84de8dd9c78e668cb20fa0bc0995891b891047f562abb94a51a63705d1a7598f",
+      "examples/usage.md": "ad63c7f8d458b515d0b62d0acba98c364d556e3b36f4b7429a99787bd4f1552a",
+      "templates/capabilities.json": "392b5a26b04e57a655abd1d1adfe13ab21ecf637ba4de09b76ee314a7d4cdc9d"
+    },
+    "tauri-app-window-state": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "f41fb1e68e099a99d4095c31960f44bf4616260728a0eed80a879a6ab4356e1c",
+      "agents/openai.yaml": "05e49ffef3625a37d6514a9ffe8820e6d7e662dd3b733260c5e2a8037c8fa43f",
+      "examples/usage.md": "9c1685e6690a9ce62701b891a87ce3a0c27c6cc905ec271cde0731b3fa8c80c3",
+      "templates/capabilities.json": "cce4c03c985e809511c0ed397ba9c5e4f2e76fcbedc243e4ed8304bec202defa"
+    },
+    "tauri-build": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "74ed8c1b0002fb12f0cc4d220030286271ff56f393879ac1c66a519c135522bb",
+      "agents/openai.yaml": "3340294682c5504f20fb0859c3bcc3d76a5b30e0c461c05a074bb62a5157e61a",
+      "examples/usage.md": "b185ac5a70fab051c7a8cf74c56022321a88eac10cdd3a6d1f293f31efdae584"
+    },
+    "tauri-concept": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "6406fd00ef6ff6d6a08fe703e7dad9917392393256799f8ba39b55103797839f",
+      "agents/openai.yaml": "4e7930a7317448c5f17df21c901bd4c80fd354a24b819f0ee7f4ba111b89c126",
+      "examples/usage.md": "3a11e750f1bdcf5467575e400c3c6d49e48e54f32fc1b7c7beb5b3e6a4987b3e"
+    },
+    "tauri-config": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "4d4367fb0357701441c8a14280ebb3990f5f6df205126a92fbfdb70074d9af6e",
+      "agents/openai.yaml": "44bfbf6b458b653d2acfa538eb50b2e5f92730f788d327ec53af8c4123b473ca",
+      "examples/usage.md": "315997f0c34218de116d87445a0fded12876107eeb21632037012ee4a38c0b7f",
+      "templates/basic.md": "097591f10ab5e4309e00fb06d62a58c01d3494af8a1d6ad47793e72874c51ff6"
+    },
+    "tauri-framework-security": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "2f64112ba0b97a33e39518ac88fedf49e02c31516d4dcc3d06af6a25692f45e2",
+      "agents/openai.yaml": "96464d7c323008a54e8fe4ad582c953bd36e6f53fb78d606e7fe90d77483a223",
+      "examples/usage.md": "50fdfcb86233a5c64840312555ccd2d1ce995b8ee07eabcaf3b5d6303105de29"
+    },
+    "tauri-framework-upgrade": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "ebed932bef7289d29fbc3e676196925caa3b92fa4be1736a88a6301cb08c8316",
+      "agents/openai.yaml": "818ed43910441b230831ff797c8633310f133dace580d3006bdd5bbee1cb2ac5",
+      "examples/usage.md": "7cba97bbde3959fbc034a80c2b40fdb78eb976239112e0364ce1809f9a906d5c"
+    },
+    "tauri-ipc": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "da761c1a0e46ef59d7146ecd21903afa1ff950460e4441de842b5f1a1121ff83",
+      "agents/openai.yaml": "402232df86bb3f90e0c85a55d8cb5744c6db35efc225449fdedc41135eb2406b",
+      "examples/usage.md": "1f07558ff2e86f26d23fa89255a795c6e7e2e5150c662f4c4e5f9c637290af4b",
+      "templates/basic.md": "1d8bb27ce21c26ab4feef02ed117166a5963a8e700cad09bb90f21c4135fe664"
+    },
+    "tauri-mobile": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "61e65bcb12aafcedb0083bd43f19fa9963c935d2a36a5e9e4fa4c1a56643755e",
+      "agents/openai.yaml": "b25115a373b50cb136f1027447566bae406175230e714cc378caef697d0ee897",
+      "examples/usage.md": "fff161025f2a1bae8879bb8ff375868a1f6b777b5e7bf99a154a17880262d612",
+      "templates/tauri.conf.json": "24ed26313e37c214a3743434cb3d234011299ecd2d15701c70e7d4a09645decc"
+    },
+    "tauri-scaffold": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "9f499d7770c3a989f137185053315155b1501db3467c3c16e548aa6e331a5c39",
+      "agents/openai.yaml": "bb45118955bacbc058f7b9783d01068bc4610e0d83846db4b0af15d28a552c8d",
+      "examples/basic.md": "d5557692b60dd67fd18dcdfc8b4fcecdc9bfbd2a1723bab56e2b0990b10912c8",
+      "examples/usage.md": "3f5fc673251841f1aa936bf543260cddea7750118f40fb937d12f5ad07e637ba",
+      "templates/basic.md": "8377615fb73b792a85acb7e08040109448d889a9b06c1c0d9e3b3c413100aaed"
+    },
+    "tauri-security": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "840bf7351128ada81ef2935981bbf573ff122fc7f8cb2500b2d64b3aa8268ac9",
+      "agents/openai.yaml": "12a3dd6ab2e94ac7c32e0a12579090ecaae773e06b750883bf0414a8f097a81f",
+      "examples/usage.md": "a21f203b8cf1fc30f4cae1b22fa2d88d9aa18c139fd61aa469ae0f5c66ee4642"
+    },
+    "tauri-setup": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "55fb32842ee5a7467dc527fa333d79cb7749500a5360db5d55bc7300c9c64fca",
+      "agents/openai.yaml": "ff0b882425e0b5be0fb148affab7e4326cccf667e2397f60bfa4eb60c45d472a",
+      "examples/basic.md": "2b5f717b83b805738d20616c65aa9144a89e2dd2861227879bc52721b7742dca",
+      "examples/usage.md": "5506b1038672234fbbe473c9ceb82855755c16751f1e92f8a5fdf5b5877f1d9f",
+      "templates/checklist.md": "b6e268d6d5c0f3a9003d89bf32472155d11dd5181806fe6f75ce16c87ad55950"
+    },
+    "tauri-window": {
+      "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "22aa7d66859a499ce0c2bc0808b355b9cd8f0ff65663248e5775d1aa31fa995a",
+      "agents/openai.yaml": "6e52931dac25549c646a4b50329d406c429d8c6db93b13add78d392b2d4d04df",
+      "examples/usage.md": "f64bf84dce75b5de60b37c5fd9337ee827961738eb7c6e86c2dea10e6b8da465",
+      "templates/basic.md": "15097ee8d942715dc89c3ac45e9b900615fe90b061bf4df2c42adc304ebce12a"
+    }
+  }
+}

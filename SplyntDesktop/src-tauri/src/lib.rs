@@ -1,6 +1,9 @@
+pub mod audiomuse;
 mod connect;
+mod connect_known;
 mod diagnostics;
 mod lyrics_index;
+mod lyrics_timing;
 mod models;
 mod subsonic;
 
@@ -249,16 +252,20 @@ pub fn run() {
         .manage(PlaybackPrefsState::default())
         .manage(SplyntConnectState::default())
         .setup(|app| {
-            // First, so everything below is recorded — including a failure here.
+            // Before diagnostics, whose launch line reads the Connect id. Read
+            // first, it found no saved file path, made a random id, cached it
+            // and saved nothing, so this computer joined Connect as a new
+            // device on every launch.
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                connect::set_device_id_path(data_dir.join("connect-device-id"));
+            }
+            // Next, so everything below is recorded, including a failure here.
             diagnostics::start(&app.handle().clone());
             let proxy =
                 tauri::async_runtime::block_on(subsonic::start_media_proxy(app.handle().clone()))
                     .map_err(std::io::Error::other)?;
             app.manage(proxy);
 
-            if let Ok(data_dir) = app.path().app_data_dir() {
-                connect::set_device_id_path(data_dir.join("connect-device-id"));
-            }
             connect::set_app_handle(app.handle().clone());
 
             let handle = app.handle().clone();
@@ -321,29 +328,50 @@ pub fn run() {
             subsonic::list_profiles,
             subsonic::connect_profile,
             subsonic::forget_profile,
+            subsonic::probe_profile,
+            subsonic::probe_server,
+            subsonic::profile_details,
+            subsonic::set_profile_addresses,
+            subsonic::use_profile_address,
+            subsonic::recheck_server_addresses,
+            subsonic::rename_profile,
+            subsonic::profile_storage_bytes,
             subsonic::disconnect_server,
             subsonic::load_home,
             subsonic::load_library,
+            subsonic::get_genres,
+            subsonic::get_albums_by_genre,
+            subsonic::get_albums_by_decade,
             subsonic::search_catalog,
             subsonic::get_album,
             subsonic::get_playlist,
+            subsonic::get_playlist_suggestions,
             subsonic::get_artist,
             subsonic::get_songs_by_ids,
             subsonic::set_starred,
+            subsonic::set_rating,
             subsonic::create_playlist,
             subsonic::save_play_queue,
             subsonic::get_play_queue,
+            subsonic::start_scan,
+            subsonic::get_scan_status,
             subsonic::get_lyrics,
             subsonic::get_radio,
             subsonic::load_listening_snapshot,
+            subsonic::get_artist_listening_coverage,
             subsonic::search_lyrics,
             subsonic::lyrics_index_status,
             subsonic::start_lyrics_index,
             subsonic::scrobble,
+            subsonic::flush_pending_scrobbles,
+            subsonic::pending_scrobble_count,
             subsonic::add_song_to_playlist,
+            subsonic::add_suggested_playlist_track,
             subsonic::add_songs_to_playlist,
             subsonic::remove_song_from_playlist,
             subsonic::rename_playlist,
+            subsonic::update_playlist,
+            subsonic::upload_playlist_cover,
             subsonic::delete_playlist,
             subsonic::set_playlist_songs,
             subsonic::list_downloads,
@@ -358,7 +386,10 @@ pub fn run() {
             connect::publish_connect_playback,
             connect::publish_connect_queue,
             connect::connect_snapshot,
-            connect::send_connect_command
+            connect::send_connect_command,
+            audiomuse::audiomuse_test_connection,
+            audiomuse::audiomuse_generate,
+            audiomuse::audiomuse_search_tracks
         ])
         .build(tauri::generate_context!())
         .expect("error while running Splynt")
@@ -369,7 +400,9 @@ pub fn run() {
         // suppressing anything else, and the binding is still usable by name
         // where the arm does exist.
         .run(|_app, event| match event {
-            tauri::RunEvent::ExitRequested { .. } => diagnostics::mark_clean_exit(),
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                diagnostics::mark_clean_exit();
+            }
             // Clicking the Dock icon, or opening the app while it is already
             // running, has to bring the window back. Without this the window
             // could be closed and never recovered: macOS `open` on a running

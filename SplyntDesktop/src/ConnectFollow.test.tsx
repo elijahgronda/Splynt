@@ -84,7 +84,7 @@ describe("Splynt Connect follow mode", () => {
     localStorage.clear();
     invoke.mockReset();
     listeners.clear();
-    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+    vi.mocked(HTMLMediaElement.prototype.play).mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => vi.restoreAllMocks());
 

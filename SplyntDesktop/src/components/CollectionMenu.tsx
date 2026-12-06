@@ -1,4 +1,4 @@
-import { Download, Heart, ListMusic, Pencil, Pin, Play, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { Download, Heart, ListMusic, Pencil, Pin, Radio, Trash2, UserRound } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useAnchoredMenu } from "../hooks/useAnchoredMenu";
 import { useMenuFocus } from "../hooks/useMenuFocus";
@@ -7,6 +7,8 @@ export type CollectionMenuState = {
   kind: "album" | "artist" | "playlist";
   id: string;
   name: string;
+  /** An album's artist, for Go to artist. */
+  artistId?: string;
   x: number;
   y: number;
 };
@@ -14,13 +16,13 @@ export type CollectionMenuState = {
 type CollectionMenuProps = {
   canEdit: boolean;
   menu: CollectionMenuState;
+  onArtistRadio?: () => void;
   onClose: () => void;
   onDelete: () => void;
   onDownload: () => void;
   onEnqueue: () => void;
-  onOpen?: () => void;
+  onGoToArtist?: () => void;
   onPin: () => void;
-  onPlay: () => void;
   onRename: () => void;
   onToggleStar: () => void;
   pinned: boolean;
@@ -29,22 +31,29 @@ type CollectionMenuProps = {
 
 /// One action set for a collection, whether it was opened from a card, a
 /// library row, or the "…" button on the collection's own page.
+/// Spotify's menus have no Play or Open, because a double-click and Enter
+/// already do both, so these start with what a click cannot do. Albums get
+/// Go to artist and artists get Go to artist radio, as on Spotify.
 export function CollectionMenu({
-  canEdit, menu, onClose, onDelete, onDownload, onEnqueue, onOpen, onPin, onPlay, onRename, onToggleStar, pinned, starred,
+  canEdit, menu, onArtistRadio, onClose, onDelete, onDownload, onEnqueue, onGoToArtist, onPin, onRename, onToggleStar, pinned, starred,
 }: CollectionMenuProps) {
   const menuRef = useMenuFocus(onClose);
   const style = useAnchoredMenu(menuRef, menu.x, menu.y);
   const stop = (action: () => void) => (event: ReactMouseEvent) => { event.stopPropagation(); action(); onClose(); };
   const isPlaylist = menu.kind === "playlist";
+  const isArtist = menu.kind === "artist";
   return (
     <div aria-label={menu.name} className="context-menu" ref={menuRef} role="menu" style={style}>
-      <button onClick={stop(onPlay)} role="menuitem" type="button"><Play fill="currentColor" size={15} />Play</button>
-      {menu.kind !== "artist" && <button onClick={stop(onEnqueue)} role="menuitem" type="button"><ListMusic size={16} />Add to queue</button>}
-      {onOpen && <button onClick={stop(onOpen)} role="menuitem" type="button"><SquareArrowOutUpRight size={15} />Open</button>}
+      {!isPlaylist && <button onClick={stop(onToggleStar)} role="menuitem" type="button"><Heart fill={starred ? "currentColor" : "none"} size={16} />{isArtist ? (starred ? "Unfollow" : "Follow") : (starred ? "Remove from Your Library" : "Add to Your Library")}</button>}
+      {!isArtist && <button onClick={stop(onEnqueue)} role="menuitem" type="button"><ListMusic size={16} />Add to queue</button>}
+      {(onArtistRadio || onGoToArtist) && <>
+        <span className="context-menu__separator" />
+        {onArtistRadio && <button onClick={stop(onArtistRadio)} role="menuitem" type="button"><Radio size={16} />Go to artist radio</button>}
+        {onGoToArtist && <button onClick={stop(onGoToArtist)} role="menuitem" type="button"><UserRound size={16} />Go to artist</button>}
+      </>}
       <span className="context-menu__separator" />
-      {menu.kind !== "playlist" && <button onClick={stop(onToggleStar)} role="menuitem" type="button"><Heart fill={starred ? "currentColor" : "none"} size={16} />{menu.kind === "artist" ? (starred ? "Unfollow" : "Follow") : (starred ? "Remove from Your Library" : "Add to Your Library")}</button>}
-      {menu.kind !== "artist" && <button onClick={stop(onDownload)} role="menuitem" type="button"><Download size={16} />Download</button>}
-      <button onClick={stop(onPin)} role="menuitem" type="button"><Pin size={15} />{pinned ? "Unpin" : `Pin ${menu.kind}`}</button>
+      {!isArtist && <button onClick={stop(onDownload)} role="menuitem" type="button"><Download size={16} />Download</button>}
+      <button onClick={stop(onPin)} role="menuitem" type="button"><Pin size={15} />{pinned ? `Unpin ${menu.kind}` : `Pin ${menu.kind}`}</button>
       {isPlaylist && canEdit && <>
         <span className="context-menu__separator" />
         <button onClick={stop(onRename)} role="menuitem" type="button"><Pencil size={15} />Edit details</button>

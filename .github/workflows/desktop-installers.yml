@@ -102,10 +102,6 @@ jobs:
         working-directory: SplyntDesktop
         run: npm run test
 
-      - name: Build desktop frontend
-        working-directory: SplyntDesktop
-        run: npm run build
-
       - name: Audit production frontend dependencies
         working-directory: SplyntDesktop
         run: npm audit --omit=dev --audit-level=high

@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { EqualizerGraph } from "../lib/equalizerGraph";
 import { flatEqualizer, type EqualizerSettings } from "../lib/equalizer";
+import { replayGainScale, type ReplayGainSettings } from "../lib/replayGain";
 import type { RepeatMode, SongSummary } from "../types";
 
 type PersistedPlayback = {
@@ -12,6 +13,8 @@ type PersistedPlayback = {
   shuffle: boolean;
   repeat: RepeatMode;
   contextLabel?: string;
+  contextAlbumId?: string;
+  contextKey?: string;
   manualQueueCount?: number;
   /// The playing list in its own order. `queue` is the play order, which
   /// shuffle and drags rearrange; turning shuffle off restores from this.
@@ -22,12 +25,16 @@ export type PlaybackOptions = {
   shuffleMode?: "fewerRepeats" | "random";
   crossfadeSeconds: number;
   equalizer?: EqualizerSettings;
+  replayGain?: ReplayGainSettings;
   gapless: boolean;
   autoplay: boolean;
   onQueueExhausted?: (last: SongSummary) => void;
   /// Where the OS media keys go while this player mirrors another device.
   /// Without it they would act on audio elements that hold nothing.
   onMirrorAction?: (action: "play" | "pause" | "next" | "previous" | "seek", value?: number) => void;
+  onPlaybackTime?: (position: number, duration: number) => void;
+  sleepTimerMode?: "endOfTrack" | "duration";
+  onSleepEnded?: () => void;
 };
 
 /// Another Splynt device's playback, shown here without playing it. See
@@ -56,6 +63,18 @@ export type RemoteControl = {
 
 const STORAGE_KEY = "splice.playback.v2";
 const FADE_TICK_MS = 50;
+/// How long the active element may say it is playing without moving before
+/// the song is reloaded where it stopped. A stream that stops sending bytes
+/// fires no `error`, so without this the bar claimed playback over silence
+/// until someone chose the song again.
+const STALL_RELOAD_MS = 8_000;
+
+/// The element's own account of itself, for the log. `play()` rejections and
+/// stalls carry no detail of their own.
+function describeMedia(element: HTMLMediaElement) {
+  const time = Number.isFinite(element.currentTime) ? element.currentTime.toFixed(1) : "?";
+  return `error=${element.error?.code ?? "none"} network=${element.networkState} ready=${element.readyState} t=${time} paused=${element.paused}`;
+}
 
 function readPersisted(storageKey: string): PersistedPlayback {
   try {
@@ -82,6 +101,8 @@ function readPersisted(storageKey: string): PersistedPlayback {
       shuffle,
       repeat: parsed.repeat === "all" || parsed.repeat === "one" ? parsed.repeat : "off",
       contextLabel: parsed.contextLabel,
+      contextAlbumId: typeof parsed.contextAlbumId === "string" ? parsed.contextAlbumId : undefined,
+      contextKey: typeof parsed.contextKey === "string" ? parsed.contextKey : undefined,
       manualQueueCount,
       context,
     };
@@ -112,6 +133,34 @@ function shuffledSongs(songs: SongSummary[], staleAt?: (song: SongSummary) => bo
   return shuffledIndexes(songs.length, -1, staleAt && ((index) => staleAt(songs[index]))).map((index) => songs[index]);
 }
 
+/// Re-shuffles upcoming context songs while keeping songs added by hand in place.
+/// Replicates iOS UpcomingQueueReshuffle.
+function reshuffleUpcomingSongs(upcoming: SongSummary[], recent: Set<string> = new Set()) {
+  if (upcoming.length < 2) return upcoming;
+  if (new Set(upcoming.map((s) => s.id)).size <= 1) return upcoming;
+
+  function shufflePartition(items: SongSummary[]) {
+    const result = shuffle([...items]);
+    if (result.length > 1 && new Set(result.map((s) => s.id)).size > 1 && result.every((item, idx) => item.id === items[idx].id)) {
+      result.push(result.shift()!);
+    }
+    return result;
+  }
+
+  const fresh = shufflePartition(upcoming.filter((s) => !recent.has(s.id)));
+  const repeated = shufflePartition(upcoming.filter((s) => recent.has(s.id)));
+  const combined = [...fresh, ...repeated];
+
+  if (combined.every((s, idx) => s.id === upcoming[idx].id) && new Set(upcoming.map((s) => s.id)).size > 1) {
+    for (let i = 0; i < combined.length; i++) {
+      combined.push(combined.shift()!);
+      if (combined.some((s, idx) => s.id !== upcoming[idx].id)) break;
+    }
+  }
+
+  return combined;
+}
+
 /// Where the play order sits in the list's own order: the current song, or
 /// failing that the last song before it that came from the list, so a
 /// hand-queued song playing does not lose the place.
@@ -140,6 +189,29 @@ function createElement() {
   return element;
 }
 
+const positionListeners = new Set<() => void>();
+let currentStorePosition = 0;
+
+function updatePositionStore(pos: number) {
+  if (currentStorePosition !== pos) {
+    currentStorePosition = pos;
+    positionListeners.forEach((fn) => fn());
+  }
+}
+
+function subscribePosition(callback: () => void) {
+  positionListeners.add(callback);
+  return () => { positionListeners.delete(callback); };
+}
+
+function getPositionSnapshot() {
+  return currentStorePosition;
+}
+
+export function usePlaybackPosition(): number {
+  return useSyncExternalStore(subscribePosition, getPositionSnapshot);
+}
+
 export function usePlayback(storageScope = "default", options: PlaybackOptions = { crossfadeSeconds: 0, gapless: true, autoplay: true }) {
   const storageKey = `${STORAGE_KEY}:${encodeURIComponent(storageScope)}`;
   const initialRef = useRef<PersistedPlayback | undefined>(undefined);
@@ -149,6 +221,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   // Two elements so a natural transition can overlap or butt up against the
   // next track. Manual skips always hard cut on the active element.
   const elementsRef = useRef<Array<HTMLAudioElement | undefined>>([undefined, undefined]);
+  const slotSongs = useRef<[SongSummary?, SongSummary?]>([]);
   if (!elementsRef.current[0]) elementsRef.current = [createElement(), createElement()];
   const activeSlot = useRef<0 | 1>(0);
   const audio = useCallback(() => elementsRef.current[activeSlot.current], []);
@@ -174,7 +247,6 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const [index, setIndex] = useState(initial.index);
   const [loadToken, setLoadToken] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [position, setPosition] = useState(initial.position);
   const [duration, setDuration] = useState(initial.queue[initial.index]?.duration ?? 0);
   const [volume, setVolumeState] = useState(initial.volume);
   const [shuffle, setShuffleState] = useState(initial.shuffle);
@@ -194,19 +266,54 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const shouldAutoplay = useRef(false);
   const pendingPosition = useRef(initial.position);
   const contextRef = useRef<SongSummary[]>(initial.context ?? initial.queue);
+  const contextAlbumId = useRef(initial.contextAlbumId);
+  const contextKeyRef = useRef(initial.contextKey);
+  const [contextKey, setContextKeyState] = useState(initial.contextKey);
+  const setContextKey = useCallback((key: string | undefined) => {
+    contextKeyRef.current = key;
+    setContextKeyState(key);
+  }, []);
   const shuffleRef = useRef(shuffle);
   shuffleRef.current = shuffle;
   const completedTrack = useRef<string | undefined>(undefined);
+  const trackStartedAt = useRef(Date.now());
   const publishedSecond = useRef(-1);
   const failures = useRef(new Map<string, number>());
   const recoveryTimer = useRef<number | undefined>(undefined);
+  /// Set while the active element waits for data. Splynt Connect sends it as
+  /// `buffering`, so a phone following this computer holds its bar still
+  /// instead of running ahead and snapping back to the stuck position.
+  const [buffering, setBuffering] = useState(false);
+  /// Bumped when the active element finishes a seek, so the Now Playing
+  /// position below is resent. Position no longer re-renders this hook, and
+  /// macOS projects the scrubber from the last state it was given.
+  const [seekRevision, setSeekRevision] = useState(0);
+  const bufferingRef = useRef(false);
+  const stallTimer = useRef<number | undefined>(undefined);
   const current = queue[index];
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const indexRef = useRef(index);
   indexRef.current = index;
-  const positionRef = useRef(position);
-  positionRef.current = position;
+  const positionRef = useRef(initial.position);
+  if (!mirrorRef.current && currentStorePosition !== positionRef.current) {
+    currentStorePosition = positionRef.current;
+  }
+  const positionNow = useCallback(() => {
+    const shown = mirrorRef.current;
+    if (shown) {
+      if (!shown.isPlaying) return shown.position;
+      const moved = shown.position + (Date.now() - shown.at) / 1000;
+      return shown.duration > 0 ? Math.min(moved, shown.duration) : moved;
+    }
+    const element = audio();
+    if (element && element.readyState > 0 && Number.isFinite(element.currentTime)) {
+      return Math.max(0, element.currentTime);
+    }
+    // Mid-load the element has no meaningful time yet; the last published
+    // anchor is closer to the truth than zero.
+    return positionRef.current;
+  }, [audio]);
   const manualQueueCountRef = useRef(manualQueueCount);
   manualQueueCountRef.current = manualQueueCount;
   const volumeRef = useRef(volume);
@@ -220,9 +327,11 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   // re-renders, and shuffle makes the raw index delta meaningless.
   const skipDirection = useRef<1 | -1>(1);
 
-  // The slot holding the next track, and the queue index it holds.
-  const preloaded = useRef<{ index: number; slot: 0 | 1 } | undefined>(undefined);
-  const fadeTimer = useRef<number | undefined>(undefined);
+  const preloaded = useRef<{ index: number; songId: string } | undefined>(undefined);
+  const fade = useRef<{ timer: number; progress: number } | undefined>(undefined);
+  const sleepFadeTimer = useRef<number | undefined>(undefined);
+  // Scales every slot while a sleep timer fades playback out.
+  const sleepFadeLevel = useRef(1);
   const rateTimer = useRef<number | undefined>(undefined);
   // True only while a transition is stopping the outgoing element, so its
   // "pause" event is not mistaken for the user pausing playback.
@@ -254,36 +363,111 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const nextIndexRef = useRef(nextIndex);
   nextIndexRef.current = nextIndex;
 
-  const cancelFade = useCallback(() => {
-    if (fadeTimer.current !== undefined) {
-      window.clearInterval(fadeTimer.current);
-      fadeTimer.current = undefined;
-    }
+  const setSlotVolume = useCallback((slot: 0 | 1, fraction: number) => {
+    const element = elementsRef.current[slot];
+    if (!element) return;
+    const albumId = shuffleRef.current ? undefined : contextAlbumId.current;
+    // ReplayGain stays on the media element's volume path. Each fade leg
+    // uses its own track's gain while the slider keeps the user's volume.
+    const scale = replayGainScale(slotSongs.current[slot], optionsRef.current.replayGain, albumId);
+    element.volume = volumeRef.current * scale * fraction * sleepFadeLevel.current;
   }, []);
+
+  const applyVolume = useCallback(() => {
+    const progress = fade.current?.progress ?? 0;
+    setSlotVolume(activeSlot.current, 1 - progress);
+    setSlotVolume(activeSlot.current === 0 ? 1 : 0, progress);
+  }, [setSlotVolume]);
+
+  useEffect(() => {
+    applyVolume();
+  }, [applyVolume, options.replayGain, shuffle]);
+
+  const clearFade = useCallback(() => {
+    if (!fade.current) return;
+    window.clearInterval(fade.current.timer);
+    fade.current = undefined;
+  }, []);
+
+  const cancelFade = useCallback(() => {
+    if (!fade.current) return;
+    clearFade();
+    partner()?.pause();
+    applyVolume();
+  }, [applyVolume, clearFade, partner]);
+
+  const cancelSleepFade = useCallback(() => {
+    if (sleepFadeTimer.current !== undefined) {
+      window.clearInterval(sleepFadeTimer.current);
+      sleepFadeTimer.current = undefined;
+    }
+    if (sleepFadeLevel.current !== 1) {
+      sleepFadeLevel.current = 1;
+      applyVolume();
+    }
+  }, [applyVolume]);
+
+  const stopWithFade = useCallback((fadeSeconds = 5) => {
+    const element = audio();
+    if (!element || !isPlaying) {
+      if (element) element.pause();
+      cancelSleepFade();
+      setIsPlaying(false);
+      optionsRef.current.onSleepEnded?.();
+      return;
+    }
+    if (sleepFadeTimer.current !== undefined) {
+      window.clearInterval(sleepFadeTimer.current);
+      sleepFadeTimer.current = undefined;
+    }
+    const startedAt = Date.now();
+    const durationMs = Math.max(100, fadeSeconds * 1000);
+    sleepFadeTimer.current = window.setInterval(() => {
+      const ratio = Math.min(1, (Date.now() - startedAt) / durationMs);
+      sleepFadeLevel.current = 1 - ratio;
+      applyVolume();
+      if (ratio >= 1) {
+        element.pause();
+        cancelSleepFade();
+        setIsPlaying(false);
+        optionsRef.current.onSleepEnded?.();
+      }
+    }, FADE_TICK_MS);
+  }, [applyVolume, audio, cancelSleepFade, isPlaying]);
+
+  // A new track or a changed sleep mode starts from full level again.
+  useEffect(() => {
+    if (sleepFadeTimer.current === undefined && sleepFadeLevel.current !== 1) {
+      sleepFadeLevel.current = 1;
+      applyVolume();
+    }
+  }, [applyVolume, current?.id, options.sleepTimerMode]);
 
   /// Stops whatever the idle element was holding. Every manual transition goes
   /// through here so a skip is a hard cut, never a fade.
   const releasePartner = useCallback(() => {
     cancelFade();
+    cancelSleepFade();
     const idle = partner();
     if (idle) {
       idle.pause();
       idle.removeAttribute("src");
       idle.load();
-      idle.volume = volumeRef.current;
     }
+    slotSongs.current[activeSlot.current === 0 ? 1 : 0] = undefined;
     preloaded.current = undefined;
-  }, [cancelFade, partner]);
+  }, [cancelFade, cancelSleepFade, partner]);
 
   const submitScrobble = useCallback((song?: SongSummary) => {
     if (!song || completedTrack.current === song.id) return;
     completedTrack.current = song.id;
-    void invoke("scrobble", { id: song.id, submission: true }).catch(() => undefined);
+    void invoke("scrobble", { id: song.id, submission: true, time: trackStartedAt.current }).catch(() => undefined);
   }, []);
 
   /// Hands playback to the element that already holds the next track. Used by
   /// both the gapless join and the end of a crossfade.
   const adoptPartner = useCallback((targetIndex: number) => {
+    clearFade();
     const outgoing = audio();
     submitScrobble(queueRef.current[indexRef.current]);
     if (outgoing) {
@@ -292,29 +476,31 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       adopting.current = false;
       outgoing.removeAttribute("src");
       outgoing.load();
-      outgoing.volume = volumeRef.current;
     }
+    slotSongs.current[activeSlot.current] = undefined;
     activeSlot.current = activeSlot.current === 0 ? 1 : 0;
+    applyVolume();
     const incoming = audio();
     if (incoming) {
-      incoming.volume = volumeRef.current;
       setIsPlaying(!incoming.paused);
     }
     preloaded.current = undefined;
     completedTrack.current = undefined;
+    trackStartedAt.current = Date.now();
     publishedSecond.current = -1;
     pendingPosition.current = 0;
     alreadyPlaying.current = targetIndex;
     shouldAutoplay.current = true;
     skipDirection.current = 1;
     notePlayed(queueRef.current[targetIndex]);
-    setPosition(0);
+    positionRef.current = 0;
+    updatePositionStore(0);
     setDuration(queueRef.current[targetIndex]?.duration ?? 0);
     if (manualQueueCountRef.current > 0) setManualQueueCount((count) => Math.max(0, count - 1));
     setIndex(targetIndex);
     const song = queueRef.current[targetIndex];
     if (song) void invoke("scrobble", { id: song.id, submission: false }).catch(() => undefined);
-  }, [audio, notePlayed, submitScrobble]);
+  }, [applyVolume, audio, clearFade, notePlayed, submitScrobble]);
 
   const advance = useCallback((direction: 1 | -1) => {
     const candidate = nextIndexRef.current(direction);
@@ -344,7 +530,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const currentRef = useRef(current);
   currentRef.current = current;
   const persistedRef = useRef<PersistedPlayback>(initial);
-  persistedRef.current = { queue, index, position, volume, shuffle, repeat, contextLabel, manualQueueCount, context: contextRef.current };
+  persistedRef.current = { queue, index, position: Math.floor(positionRef.current), volume, shuffle, repeat, contextLabel, contextAlbumId: contextAlbumId.current, contextKey: contextKeyRef.current, manualQueueCount, context: contextRef.current };
 
   /// One automatic retry from where the song stopped, then a halt with the
   /// recovery actions on screen. Skipping on by itself hid the failure and
@@ -380,23 +566,24 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   }, [audio]);
 
   const beginCrossfade = useCallback((seconds: number, targetIndex: number) => {
-    const outgoing = audio();
     const incoming = partner();
-    if (!outgoing || !incoming || fadeTimer.current !== undefined) return;
-    const startVolume = volumeRef.current;
-    const startedAt = Date.now();
-    incoming.volume = 0;
+    if (!audio() || !incoming || fade.current) return;
+    const startedAt = performance.now();
+    const transition = {
+      progress: 0,
+      timer: window.setInterval(() => {
+        transition.progress = Math.min(1, (performance.now() - startedAt) / (seconds * 1000));
+        if (transition.progress >= 1) adoptPartner(targetIndex);
+        else applyVolume();
+      }, FADE_TICK_MS),
+    };
+    fade.current = transition;
+    applyVolume();
     incoming.currentTime = 0;
-    void incoming.play().catch(() => undefined);
-    fadeTimer.current = window.setInterval(() => {
-      const ratio = Math.min(1, (Date.now() - startedAt) / (seconds * 1000));
-      outgoing.volume = Math.max(0, startVolume * (1 - ratio));
-      incoming.volume = Math.min(1, startVolume * ratio);
-      if (ratio < 1) return;
-      cancelFade();
-      adoptPartner(targetIndex);
-    }, FADE_TICK_MS);
-  }, [adoptPartner, audio, cancelFade, partner]);
+    void incoming.play().catch(() => {
+      if (fade.current === transition) releasePartner();
+    });
+  }, [adoptPartner, applyVolume, audio, partner, releasePartner]);
 
   // Listeners live on both elements; everything but the active one is ignored,
   // so a crossfade partner cannot drive shell state while it ramps up. Binding
@@ -410,10 +597,24 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       const seconds = Math.floor(element.currentTime || 0);
       if (seconds !== publishedSecond.current) {
         publishedSecond.current = seconds;
-        setPosition(element.currentTime || 0);
+        const currentSeconds = element.currentTime || 0;
+        positionRef.current = currentSeconds;
+        updatePositionStore(currentSeconds);
+        persistedRef.current.position = seconds;
+        optionsRef.current.onPlaybackTime?.(currentSeconds, element.duration || 0);
+      }
+      if (optionsRef.current.sleepTimerMode === "endOfTrack") {
+        const total = Number.isFinite(element.duration) ? element.duration : 0;
+        if (total > 10) {
+          const remaining = total - element.currentTime;
+          if (remaining > 0 && remaining <= 5) {
+            sleepFadeLevel.current = Math.max(0, Math.min(1, remaining / 5));
+            applyVolume();
+          }
+        }
       }
       const crossfade = optionsRef.current.crossfadeSeconds;
-      if (crossfade <= 0 || fadeTimer.current !== undefined || repeatRef.current === "one") return;
+      if (crossfade <= 0 || element.paused || fade.current || sleepFadeTimer.current !== undefined || repeatRef.current === "one" || optionsRef.current.sleepTimerMode === "endOfTrack") return;
       const total = Number.isFinite(element.duration) ? element.duration : 0;
       if (!total) return;
       const remaining = total - element.currentTime;
@@ -426,35 +627,101 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       if (!isActive(element)) return;
       setDuration(Number.isFinite(element.duration) ? element.duration : currentRef.current?.duration ?? 0);
     };
+    const clearStall = () => {
+      if (stallTimer.current !== undefined) {
+        window.clearTimeout(stallTimer.current);
+        stallTimer.current = undefined;
+      }
+      if (bufferingRef.current) {
+        bufferingRef.current = false;
+        setBuffering(false);
+      }
+    };
+    // `waiting` means the element has run out of data, so it marks the
+    // player as buffering. `stalled` only means the network went quiet,
+    // which a full buffer can ride out, so it starts the check without
+    // claiming buffering. Either way the timer only exists while something
+    // is wrong.
+    const onStarved = (event: Event) => {
+      if (!isActive(element) || element.paused) return;
+      if (event.type === "waiting" && !bufferingRef.current) {
+        bufferingRef.current = true;
+        setBuffering(true);
+      }
+      if (event.type === "stalled") console.warn(`playback stalled · ${describeMedia(element)}`);
+      if (stallTimer.current !== undefined) return;
+      const startedAt = element.currentTime;
+      // A skip loads the next song into this same element, so the check is
+      // tied to the song that stalled, not to the element.
+      const trackId = currentRef.current?.id;
+      stallTimer.current = window.setTimeout(() => {
+        stallTimer.current = undefined;
+        if (!isActive(element) || element.paused || currentRef.current?.id !== trackId) return;
+        if (element.currentTime > startedAt + 0.5) return;
+        console.warn(`playback stuck ${STALL_RELOAD_MS / 1000} s, reloading · ${describeMedia(element)}`);
+        clearStall();
+        recoverPlayback("The stream stopped.");
+      }, STALL_RELOAD_MS);
+    };
     const onPlay = () => {
       if (!isActive(element)) return;
       setIsPlaying(true);
+    };
+    const onSeeked = () => {
+      if (isActive(element)) setSeekRevision((value) => value + 1);
+    };
+    // A retry only counts as recovered once audio actually flows. Clearing
+    // the failure count on `play` let a song that never produced sound
+    // retry forever, eight seconds at a time.
+    const onPlaying = () => {
+      if (!isActive(element)) return;
+      clearStall();
       if (currentRef.current) failures.current.delete(currentRef.current.id);
     };
     const onPause = () => {
-      // A crossfade or a gapless join stops the outgoing element on purpose;
-      // that is not the user pausing playback.
-      if (!isActive(element) || fadeTimer.current !== undefined || adopting.current) return;
+      if (!isActive(element) || adopting.current || element.ended) return;
+      cancelFade();
+      clearStall();
       setIsPlaying(false);
     };
     const onError = () => {
-      if (!isActive(element)) return;
+      if (!isActive(element)) {
+        if (preloaded.current) releasePartner();
+        return;
+      }
+      cancelFade();
+      console.warn(`playback error · ${describeMedia(element)}`);
+      clearStall();
       recoverPlayback("This track could not be played.");
     };
     const onEnded = () => {
       if (!isActive(element)) return;
+      if (optionsRef.current.sleepTimerMode === "endOfTrack" || sleepFadeTimer.current !== undefined) {
+        submitScrobble(currentRef.current);
+        completedTrack.current = undefined;
+        element.pause();
+        cancelSleepFade();
+        setIsPlaying(false);
+        optionsRef.current.onSleepEnded?.();
+        return;
+      }
       if (repeatRef.current === "one") {
         submitScrobble(currentRef.current);
         completedTrack.current = undefined;
+        trackStartedAt.current = Date.now();
         element.currentTime = 0;
         void element.play();
         return;
       }
       const target = nextIndexRef.current(1);
-      if (optionsRef.current.gapless && target >= 0 && preloaded.current?.index === target) {
+      if (target >= 0 && preloaded.current?.index === target) {
+        if (fade.current) {
+          adoptPartner(target);
+          return;
+        }
         const incoming = partner();
-        if (incoming) {
-          incoming.volume = volumeRef.current;
+        if (optionsRef.current.gapless && incoming) {
+          setSlotVolume(activeSlot.current === 0 ? 1 : 0, 1);
           incoming.currentTime = 0;
           void incoming.play().catch(() => undefined);
           adoptPartner(target);
@@ -468,6 +735,10 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     element.addEventListener("durationchange", onDuration);
     element.addEventListener("loadedmetadata", onDuration);
     element.addEventListener("play", onPlay);
+    element.addEventListener("playing", onPlaying);
+    element.addEventListener("seeked", onSeeked);
+    element.addEventListener("waiting", onStarved);
+    element.addEventListener("stalled", onStarved);
     element.addEventListener("pause", onPause);
     element.addEventListener("error", onError);
     element.addEventListener("ended", onEnded);
@@ -476,17 +747,20 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       element.removeEventListener("durationchange", onDuration);
       element.removeEventListener("loadedmetadata", onDuration);
       element.removeEventListener("play", onPlay);
+      element.removeEventListener("playing", onPlaying);
+      element.removeEventListener("seeked", onSeeked);
+      element.removeEventListener("waiting", onStarved);
+      element.removeEventListener("stalled", onStarved);
       element.removeEventListener("pause", onPause);
       element.removeEventListener("error", onError);
       element.removeEventListener("ended", onEnded);
     };
-  }, [adoptPartner, beginCrossfade, partner, recoverPlayback, submitScrobble]);
+  }, [adoptPartner, applyVolume, beginCrossfade, cancelFade, cancelSleepFade, partner, recoverPlayback, releasePartner, setSlotVolume, submitScrobble]);
 
   useEffect(() => {
     const unbind = unbinders.current;
     for (const element of elementsRef.current) {
       if (!element) continue;
-      element.volume = volumeRef.current;
       unbind.set(element, bindElement(element));
     }
     return () => {
@@ -514,7 +788,6 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     unbinders.current.delete(old);
     old.removeAttribute("src");
     old.load();
-    fresh.volume = volumeRef.current;
     elementsRef.current[slot] = fresh;
     unbinders.current.set(fresh, bindElement(fresh));
     graph.replace(old, fresh);
@@ -529,7 +802,8 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       setError(undefined);
       return;
     }
-    const element = freshElement(activeSlot.current);
+    const slot = activeSlot.current;
+    const element = freshElement(slot);
     if (!element) return;
     let active = true;
     if (recoveryTimer.current !== undefined) {
@@ -540,21 +814,25 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     setFailed(false);
     completedTrack.current = undefined;
     publishedSecond.current = -1;
-    setPosition(pendingPosition.current);
+    positionRef.current = pendingPosition.current;
+    updatePositionStore(pendingPosition.current);
     setDuration(current.duration ?? 0);
     invoke<string>("media_url", { kind: "stream", id: current.id })
       .then(async (url) => {
         if (!active) return;
-        element.volume = volumeRef.current;
+        slotSongs.current[slot] = current;
+        applyVolume();
         element.src = url;
         const startPosition = pendingPosition.current;
         if (startPosition > 0) {
           element.addEventListener("loadedmetadata", () => {
             element.currentTime = Math.min(startPosition, Number.isFinite(element.duration) ? element.duration : startPosition);
-            setPosition(element.currentTime);
+            positionRef.current = element.currentTime;
+            updatePositionStore(element.currentTime);
           }, { once: true });
         }
         element.load();
+        trackStartedAt.current = Date.now();
         notePlayed(current);
         void invoke("scrobble", { id: current.id, submission: false }).catch(() => undefined);
         if (shouldAutoplay.current) await element.play();
@@ -563,7 +841,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
         if (active) recoverPlayback(typeof reason === "string" ? reason : "Could not prepare this track.");
       });
     return () => { active = false };
-  }, [audio, current?.id, freshElement, index, loadToken, notePlayed, recoverPlayback]);
+  }, [applyVolume, audio, current?.id, freshElement, index, loadToken, notePlayed, recoverPlayback]);
 
   const mirroring = mirror !== undefined;
 
@@ -571,54 +849,85 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   // gapless and what a crossfade ramps into.
   useEffect(() => {
     if (mirroring || (!options.gapless && options.crossfadeSeconds <= 0)) {
-      preloaded.current = undefined;
+      if (preloaded.current || fade.current) releasePartner();
       return;
     }
     const target = nextIndex(1);
     const song = target >= 0 ? queue[target] : undefined;
     if (!song || repeat === "one") {
-      preloaded.current = undefined;
+      if (preloaded.current || fade.current) releasePartner();
       return;
     }
-    if (preloaded.current?.index === target) return;
+    if (preloaded.current?.index === target && preloaded.current.songId === song.id) return;
+    if (preloaded.current || fade.current) releasePartner();
     let active = true;
     void invoke<string>("media_url", { kind: "stream", id: song.id })
       .then((url) => {
         if (!active) return;
-        const idle = freshElement(activeSlot.current === 0 ? 1 : 0);
+        const slot = activeSlot.current === 0 ? 1 : 0;
+        const idle = freshElement(slot);
         if (!idle) return;
+        slotSongs.current[slot] = song;
         idle.volume = 0;
         idle.src = url;
         idle.load();
-        preloaded.current = { index: target, slot: activeSlot.current === 0 ? 1 : 0 };
+        preloaded.current = { index: target, songId: song.id };
       })
       .catch(() => undefined);
     return () => { active = false };
-  }, [freshElement, index, mirroring, nextIndex, options.crossfadeSeconds, options.gapless, queue, repeat]);
+  }, [freshElement, index, mirroring, nextIndex, options.crossfadeSeconds, options.gapless, queue, releasePartner, repeat]);
+
+  const lastCheckpoint = useRef<{ key: string; snapshot: PersistedPlayback } | undefined>(undefined);
+  const persist = useCallback(() => {
+    persistedRef.current.position = Math.floor(positionNow());
+    const snapshot = persistedRef.current;
+    const previous = lastCheckpoint.current;
+    // Queue and context edits replace their arrays. Compare references and
+    // scalar values before serializing a potentially thousand-song queue.
+    if (previous?.key === storageKey && Object.entries(snapshot).every(
+      ([key, value]) => Object.is(value, previous.snapshot[key as keyof PersistedPlayback]),
+    )) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(snapshot));
+      localStorage.removeItem(STORAGE_KEY);
+      lastCheckpoint.current = { key: storageKey, snapshot: { ...snapshot } };
+    } catch {
+      // Keep the previous checkpoint so the next save can retry.
+    }
+  }, [positionNow, storageKey]);
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      localStorage.setItem(storageKey, JSON.stringify(persistedRef.current));
-      localStorage.removeItem(STORAGE_KEY);
-    }, 250);
+    const timeout = window.setTimeout(persist, 250);
     return () => window.clearTimeout(timeout);
-  }, [contextLabel, index, manualQueueCount, queue, repeat, shuffle, storageKey, volume]);
+  }, [contextLabel, index, manualQueueCount, queue, repeat, shuffle, persist, volume]);
 
   useEffect(() => {
-    const persist = () => {
-      localStorage.setItem(storageKey, JSON.stringify(persistedRef.current));
-      localStorage.removeItem(STORAGE_KEY);
-    };
+    // Only advancing local playback needs periodic checkpoints. Pausing
+    // saves immediately; queue and settings edits use the debounce above.
+    if (!isPlaying || mirroring) {
+      persist();
+      return;
+    }
     const interval = window.setInterval(persist, 5_000);
+    return () => window.clearInterval(interval);
+  }, [isPlaying, mirroring, persist]);
+
+  useEffect(() => {
     window.addEventListener("beforeunload", persist);
     return () => {
-      window.clearInterval(interval);
       window.removeEventListener("beforeunload", persist);
       persist();
     };
-  }, [storageKey]);
+  }, [persist]);
 
-  const playQueue = useCallback((songs: SongSummary[], startIndex = 0, autoplay = true, startPosition = 0, label = "Queue") => {
+  // The elements are `new Audio()`, never in the document, so unmounting the
+  // shell on Sign out or a server switch did not stop them. A switch would
+  // have kept the old server's song playing under the new one's library.
+  useEffect(() => () => {
+    for (const element of elementsRef.current) element?.pause();
+  }, []);
+
+  const playQueue = useCallback((songs: SongSummary[], startIndex = 0, autoplay = true, startPosition = 0, label = "Queue", albumId?: string, nextContextKey?: string, initialShuffle?: boolean) => {
     if (!songs.length) return;
     const safeIndex = Math.min(Math.max(0, startIndex), songs.length - 1);
     // Playing here is the end of mirroring anywhere else.
@@ -636,7 +945,15 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     let start = safeIndex;
     if (songs !== queueRef.current) {
       contextRef.current = songs;
-      if (shuffleRef.current && songs.length > 1) {
+      contextAlbumId.current = albumId;
+      contextKeyRef.current = nextContextKey;
+      setContextKeyState(nextContextKey);
+      const shouldShuffle = initialShuffle !== undefined ? initialShuffle : shuffleRef.current;
+      if (shouldShuffle !== shuffleRef.current) {
+        shuffleRef.current = shouldShuffle;
+        setShuffleState(shouldShuffle);
+      }
+      if (shouldShuffle && songs.length > 1) {
         ordered = [songs[safeIndex], ...shuffleSongs(songs.filter((_, position) => position !== safeIndex))];
         start = 0;
       }
@@ -705,45 +1022,33 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     }
     if (element.paused) {
       shouldAutoplay.current = true;
-      await element.play().catch(() => setError("Playback was blocked. Choose the track again."));
+      await element.play().catch((reason: unknown) => {
+        const name = reason instanceof DOMException ? reason.name : "Error";
+        console.warn(`play() rejected: ${name} · ${describeMedia(element)}`);
+        // Only the autoplay policy needs a fresh click. Anything else is the
+        // element itself, and reloading the song where it stopped is what
+        // choosing it again used to do by hand.
+        if (name === "NotAllowedError") setError("Playback was blocked. Choose the track again.");
+        else recoverPlayback("This track could not be played.");
+      });
     } else {
       cancelFade();
       element.pause();
     }
-  }, [audio, cancelFade, current, failed, retry]);
+  }, [audio, cancelFade, current, failed, recoverPlayback, retry]);
 
   const seek = useCallback((seconds: number) => {
     const element = audio();
     if (!element) return;
     cancelFade();
-    element.currentTime = Math.max(0, Math.min(seconds, duration || seconds));
-    setPosition(element.currentTime);
+    const target = Math.max(0, Math.min(seconds, duration || seconds));
+    element.currentTime = target;
+    positionRef.current = target;
+    publishedSecond.current = Math.floor(target);
+    updatePositionStore(target);
+    persistedRef.current.position = Math.floor(target);
+    optionsRef.current.onPlaybackTime?.(target, element.duration || duration || 0);
   }, [audio, cancelFade, duration]);
-
-  /// The exact playhead, read from the audio element at the moment of the call.
-  ///
-  /// `position` is React state that is deliberately published only when the
-  /// whole second changes, so the shell does not re-render several times a
-  /// second; the progress rail interpolates between those anchors locally, so
-  /// the throttle is invisible on screen. It is not invisible to anything that
-  /// treats the value as a *measurement* — every Splynt Connect path did, and
-  /// inherited up to a second of error both in the clock it published and in
-  /// the drift it computed against another device's clock. Those read this.
-  const positionNow = useCallback(() => {
-    const shown = mirrorRef.current;
-    if (shown) {
-      if (!shown.isPlaying) return shown.position;
-      const moved = shown.position + (Date.now() - shown.at) / 1000;
-      return shown.duration > 0 ? Math.min(moved, shown.duration) : moved;
-    }
-    const element = audio();
-    if (element && element.readyState > 0 && Number.isFinite(element.currentTime)) {
-      return Math.max(0, element.currentTime);
-    }
-    // Mid-load the element has no meaningful time yet; the last published
-    // anchor is closer to the truth than zero.
-    return positionRef.current;
-  }, [audio]);
 
   /// Nudges the audio clock instead of jumping it, for Splynt Connect group
   /// drift correction.
@@ -780,10 +1085,9 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const setVolume = useCallback((value: number) => {
     const safe = Math.max(0, Math.min(1, value));
     volumeRef.current = safe;
-    const element = audio();
-    if (element && fadeTimer.current === undefined) element.volume = safe;
+    applyVolume();
     setVolumeState(safe);
-  }, [audio]);
+  }, [applyVolume]);
 
   /// Like iOS, shuffle acts on what is already queued. On shuffles the whole
   /// list, songs above the current one too, into the rows behind the songs
@@ -800,12 +1104,11 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     const playing = items[at];
     if (!playing) return;
     const context = contextRef.current;
+    const anchor = contextAnchor(items, at, context);
     let upcoming: SongSummary[];
     if (on) {
-      const skip = context.findIndex((song) => song.id === playing.id);
-      upcoming = shuffleSongs(context.filter((_, position) => position !== skip));
+      upcoming = shuffleSongs(context.filter((_, position) => position !== anchor));
     } else {
-      const anchor = contextAnchor(items, at, context);
       if (anchor < 0) return;
       upcoming = context.slice(anchor + 1);
     }
@@ -889,6 +1192,27 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     setManualQueueCount(0);
     preloaded.current = undefined;
   }, [recordUndo]);
+  const reshuffleUpcoming = useCallback(() => {
+    const items = queueRef.current;
+    const at = indexRef.current;
+    const count = manualQueueCountRef.current;
+    const start = at + 1 + count;
+    if (start < 0 || start >= items.length - 1) return false;
+    const upcoming = items.slice(start);
+    if (new Set(upcoming.map((s) => s.id)).size <= 1) return false;
+
+    const recent = optionsRef.current.shuffleMode === "random"
+      ? new Set<string>()
+      : new Set([...recentlyPlayed.current, ...items.slice(0, at + 1).map((s) => s.id)]);
+
+    const shuffled = reshuffleUpcomingSongs(upcoming, recent);
+    if (shuffled.every((s, idx) => s.id === upcoming[idx].id)) return false;
+
+    recordUndo("Reshuffled upcoming songs");
+    setQueue([...items.slice(0, start), ...shuffled]);
+    preloaded.current = undefined;
+    return true;
+  }, [recordUndo]);
   const undoQueueMutation = useCallback(() => {
     if (!undoQueue) return;
     setQueue(undoQueue.queue);
@@ -926,7 +1250,6 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const mirrorQueue = useCallback((songs: SongSummary[], startIndex: number, label?: string) => {
     if (!songs.length) return;
     if (!mirrorRef.current) {
-      cancelFade();
       releasePartner();
       for (const element of elementsRef.current) element?.pause();
       const entering: MirrorState = { isPlaying: false, position: 0, duration: 0, at: Date.now() };
@@ -940,8 +1263,9 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     setManualQueueCount(0);
     setUndoQueue(undefined);
     contextRef.current = songs;
+    contextAlbumId.current = undefined;
     if (label !== undefined) setContextLabel(label);
-  }, [cancelFade, releasePartner]);
+  }, [releasePartner]);
 
   /// The followed device's clock, play state and modes. Only fields given
   /// change; the rest keep what the last update said.
@@ -953,6 +1277,10 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       // A play state flip keeps the playhead where it had reached.
       next.position = positionNow();
       next.at = Date.now();
+    }
+    if (next.position !== undefined) {
+      positionRef.current = next.position;
+      updatePositionStore(next.position);
     }
     mirrorRef.current = next;
     setMirror(next);
@@ -968,6 +1296,8 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     alreadyPlaying.current = undefined;
     shouldAutoplay.current = play;
     pendingPosition.current = Math.max(0, position);
+    positionRef.current = Math.max(0, position);
+    updatePositionStore(Math.max(0, position));
     setLoadToken((value) => value + 1);
   }, []);
 
@@ -1020,7 +1350,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     } else {
       session.setActionHandler("play", () => { const element = audio(); if (element?.paused) void element.play(); });
       session.setActionHandler("pause", () => audio()?.pause());
-      session.setActionHandler("previoustrack", () => position > 4 ? seek(0) : advance(-1));
+      session.setActionHandler("previoustrack", () => positionNow() > 4 ? seek(0) : advance(-1));
       session.setActionHandler("nexttrack", () => advance(1));
       session.setActionHandler("seekto", (details) => details.seekTime !== undefined && seek(details.seekTime));
     }
@@ -1029,7 +1359,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
         session.setActionHandler(action, null);
       }
     };
-  }, [advance, audio, mirroring, position, seek]);
+  }, [advance, audio, mirroring, positionNow, seek]);
 
   useEffect(() => {
     if (!("mediaSession" in navigator) || !current) return;
@@ -1043,7 +1373,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
         artwork: artwork ? [{ src: artwork }] : undefined,
       });
     };
-    if (current.coverArt) void invoke<string>("media_url", { kind: "cover", id: current.coverArt }).then(publish).catch(() => publish());
+    if (current.coverArt) void invoke<string>("media_url", { kind: "cover", id: current.coverArt })?.then?.(publish).catch(() => publish());
     else publish();
     return () => { active = false };
   }, [current]);
@@ -1056,7 +1386,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
 
   useEffect(() => {
     const shownDuration = mirror ? mirror.duration : duration;
-    const shownPosition = mirror ? mirror.position : position;
+    const shownPosition = mirror ? mirror.position : positionNow();
     if (!("mediaSession" in navigator) || !current || !Number.isFinite(shownDuration) || shownDuration <= 0) return;
     try {
       navigator.mediaSession.setPositionState({
@@ -1067,11 +1397,12 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     } catch {
       // Some webviews expose Media Session before position updates are supported.
     }
-  }, [audio, current, duration, mirror, position]);
+  }, [audio, current, duration, isPlaying, mirror, positionNow, seekRevision]);
 
   useEffect(() => () => {
     if (recoveryTimer.current !== undefined) window.clearTimeout(recoveryTimer.current);
-    if (fadeTimer.current !== undefined) window.clearInterval(fadeTimer.current);
+    clearFade();
+    if (sleepFadeTimer.current !== undefined) window.clearInterval(sleepFadeTimer.current);
     if (rateTimer.current !== undefined) window.clearTimeout(rateTimer.current);
     for (const element of elementsRef.current) {
       if (!element) continue;
@@ -1079,7 +1410,23 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       element.removeAttribute("src");
       element.load();
     }
-  }, []);
+  }, [clearFade]);
+
+  const canReshuffleUpcoming = useMemo(() => {
+    if (mirror) return false;
+    const start = index + 1 + manualQueueCount;
+    if (start < 0 || start >= queue.length - 1) return false;
+    return new Set(queue.slice(start).map((s) => s.id)).size > 1;
+  }, [index, manualQueueCount, mirror, queue]);
+
+  const reloadCurrentSourcePreservingPosition = useCallback(() => {
+    if (!current) return;
+    const pos = positionNow();
+    pendingPosition.current = pos;
+    shouldAutoplay.current = isPlaying;
+    preloaded.current = undefined;
+    setLoadToken((token) => token + 1);
+  }, [current, isPlaying, positionNow]);
 
   // While mirroring, the state a listener sees is the followed device's.
   // `rendering` is always this computer's own audio, which is what Splynt
@@ -1087,7 +1434,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   return useMemo(() => ({
     current, queue, index,
     isPlaying: mirror ? mirror.isPlaying : isPlaying,
-    position: mirror ? mirror.position : position,
+    get position() { return positionNow(); },
     duration: mirror ? mirror.duration || current?.duration || 0 : duration,
     volume: mirror?.volume ?? volume,
     shuffle: mirror?.shuffle ?? shuffle,
@@ -1095,17 +1442,22 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     contextLabel, error: mirror ? undefined : error, failed: mirror ? false : failed,
     hasNext: nextIndex(1) >= 0, retry, continueAfterFailure: () => advance(1),
     rendering: !mirror && isPlaying,
+    buffering: !mirror && isPlaying && buffering,
     mirroring,
     remote: undefined as RemoteControl | undefined,
     trackDirection: skipDirection.current,
     manualQueueCount, undoQueueLabel: undoQueue?.label,
-    playQueue, jumpTo, toggle, next: () => advance(1), previous: () => position > 4 ? seek(0) : advance(-1),
+    canReshuffleUpcoming,
+    contextKey, setContextKey,
+    playQueue, jumpTo, toggle, next: () => advance(1), previous: () => positionNow() > 4 ? seek(0) : advance(-1),
     seek, setVolume, setShuffle, cycleRepeat, enqueue, playNext, removeQueueItem, moveQueueItem, clearUpcoming, clearManualQueue, undoQueueMutation,
+    reshuffleUpcoming,
     replaceQueuePreservingCurrent, appendToQueue, positionNow, convergeRate, endConvergence,
-    skipTo, mirrorQueue, mirrorState, endMirror, setRepeatMode, isMirroring,
-  }), [advance, appendToQueue, failed, nextIndex, retry, clearManualQueue, clearUpcoming, contextLabel, convergeRate, current, cycleRepeat, duration, endConvergence, endMirror, enqueue, error, index, isMirroring, isPlaying, jumpTo,
-    manualQueueCount, mirror, mirrorQueue, mirrorState, mirroring, moveQueueItem, playNext, playQueue, position, positionNow, queue, removeQueueItem, repeat, replaceQueuePreservingCurrent, seek, setShuffle, setVolume,
-    setRepeatMode, shuffle, skipTo, toggle, undoQueue, undoQueueMutation, volume]);
+    skipTo, mirrorQueue, mirrorState, endMirror, setRepeatMode, isMirroring, reloadCurrentSourcePreservingPosition,
+    stopWithFade, cancelSleepFade,
+  }), [advance, appendToQueue, buffering, failed, nextIndex, retry, canReshuffleUpcoming, clearManualQueue, clearUpcoming, contextKey, setContextKey, contextLabel, convergeRate, current, cycleRepeat, duration, endConvergence, endMirror, enqueue, error, index, isMirroring, isPlaying, jumpTo,
+    manualQueueCount, mirror, mirrorQueue, mirrorState, mirroring, moveQueueItem, playNext, playQueue, positionNow, queue, reloadCurrentSourcePreservingPosition, removeQueueItem, repeat, replaceQueuePreservingCurrent, reshuffleUpcoming, seek, setShuffle, setVolume,
+    setRepeatMode, shuffle, skipTo, toggle, undoQueue, undoQueueMutation, volume, stopWithFade, cancelSleepFade]);
 }
 
 export type PlaybackController = ReturnType<typeof usePlayback>;

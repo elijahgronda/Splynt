@@ -1,9 +1,10 @@
-import { CheckCircle2, Clock3, Cloud, MoreHorizontal, Pause, Play } from "lucide-react";
-import { useRef, useState } from "react";
+import { CheckCircle2, Clock3, Cloud, Disc3, MoreHorizontal, Pause, Play } from "lucide-react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { AlbumSummary, ArtistSummary, DownloadProgress, PlaylistSummary, SongSummary } from "../types";
 import { parseExternalSource } from "../lib/externalSource";
 import { MediaArtwork } from "./MediaArtwork";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function formatDuration(value?: number) {
   if (!value || !Number.isFinite(value)) return "—";
@@ -139,6 +140,7 @@ type TrackTableProps = {
   showAlbum?: boolean;
   showArtwork?: boolean;
   showQuality?: boolean;
+  showDiscDividers?: boolean;
   onReorder?: (from: number, to: number) => void;
 };
 
@@ -174,12 +176,146 @@ export function TrackTable({
   showAlbum = true,
   showArtwork = showAlbum,
   showQuality,
+  showDiscDividers,
   onReorder,
 }: TrackTableProps) {
   const activeIndex = currentId ? songs.findIndex((song) => song.id === currentId) : -1;
   const dragFrom = useRef<number | undefined>(undefined);
   const [dropTarget, setDropTarget] = useState<number>();
   const columns = ["track-table", showAlbum ? "track-table--album" : "", showDateAdded ? "track-table--added" : "", showQuality ? "track-table--quality" : ""].filter(Boolean).join(" ");
+
+  const hasMultipleDiscs = Boolean(showDiscDividers && songs.some((song) => (song.discNumber ?? 1) > 1));
+  const discGroups = useMemo(() => {
+    if (!hasMultipleDiscs) return null;
+    const map = new Map<number, Array<{ song: SongSummary; index: number; discTrackIndex: number }>>();
+    songs.forEach((song, index) => {
+      const disc = song.discNumber ?? 1;
+      let group = map.get(disc);
+      if (!group) {
+        group = [];
+        map.set(disc, group);
+      }
+      group.push({ song, index, discTrackIndex: group.length });
+    });
+    return Array.from(map.entries()).sort(([a], [b]) => a - b);
+  }, [hasMultipleDiscs, songs]);
+
+  const renderRow = (song: SongSummary, index: number, discTrackIndex: number) => {
+    const active = index === activeIndex;
+    const selected = selectedIds?.has(`${song.id}-${index}`) ?? false;
+    const external = Boolean(parseExternalSource(song.id));
+    const offline = downloadedIds?.has(song.id) ?? false;
+    const transfer = downloadProgress?.[song.id];
+    const liked = isLiked ? isLiked(song) : Boolean(song.starred);
+    const quality = [song.bitRate ? `${song.bitRate} kbps` : undefined, song.suffix?.toUpperCase()].filter(Boolean).join(" · ");
+    const displayIndex = hasMultipleDiscs
+      ? (song.track && song.track > 0 ? song.track : discTrackIndex + 1)
+      : index + 1;
+    return (
+      <div
+        aria-selected={selected}
+        className={`${active ? "track-row track-row--active" : "track-row"}${selected ? " track-row--selected" : ""}${dropTarget === index ? " track-row--drop" : ""}`}
+        key={`${song.id}-${index}`}
+        onClick={(event) => onSelect?.(song, index, event)}
+        onContextMenu={(event) => { event.preventDefault(); onMenu?.(song, index, event); }}
+        onDoubleClick={() => onPlay(index)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            onPlay(index);
+            return;
+          }
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          const rows = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role='row'][tabindex='0']") ?? []);
+          const current = rows.indexOf(event.currentTarget);
+          const next = event.key === "ArrowDown" ? Math.min(rows.length - 1, current + 1) : Math.max(0, current - 1);
+          event.preventDefault();
+          rows[next]?.focus();
+        }}
+        role="row"
+        aria-rowindex={index + 2}
+        data-search-result
+        data-track-row
+        draggable
+        onDragEnd={() => { dragFrom.current = undefined; setDropTarget(undefined); }}
+        onDragLeave={() => setDropTarget((value) => value === index ? undefined : value)}
+        onDragOver={onReorder ? (event) => { if (dragFrom.current === undefined) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(index); } : undefined}
+        onDragStart={(event) => {
+          // Dragging a row that is part of a selection drags the selection.
+          const ids = selectedIds?.has(`${song.id}-${index}`)
+            ? songs.filter((item, itemIndex) => selectedIds.has(`${item.id}-${itemIndex}`)).map((item) => item.id)
+            : [song.id];
+          event.dataTransfer.setData(SONG_DRAG_TYPE, JSON.stringify(ids));
+          event.dataTransfer.setData("text/plain", song.title);
+          event.dataTransfer.effectAllowed = "copyMove";
+          dragFrom.current = ids.length === 1 ? index : undefined;
+        }}
+        onDrop={onReorder ? (event) => {
+          const from = dragFrom.current;
+          dragFrom.current = undefined;
+          setDropTarget(undefined);
+          if (from === undefined || from === index) return;
+          event.preventDefault();
+          onReorder(from, index);
+        } : undefined}
+        tabIndex={0}
+      >
+        <span className="track-row__index-cell" role="gridcell"><button className="track-row__index" aria-label={active && isPlaying ? `Pause ${song.title}` : `Play ${song.title}`} onClick={(event) => { event.stopPropagation(); onPlay(index); }} type="button">
+          {active && isPlaying
+            ? <><span className="playing-bars" aria-hidden="true"><i /><i /><i /></span><Pause className="track-row__hover-play" fill="currentColor" size={14} /></>
+            : <><span>{displayIndex}</span><Play className="track-row__hover-play" fill="currentColor" size={14} /></>}
+        </button></span>
+        <span className="track-row__title" role="gridcell">
+          {showArtwork && <MediaArtwork alt="" className="track-row__art" coverArt={song.coverArt} />}
+          <span className="track-row__copy">
+            <strong>{song.title}</strong>
+            <span className="track-row__subtitle">
+              {song.explicitStatus && song.explicitStatus !== "clean" && <span aria-label="Explicit" className="explicit-badge">E</span>}
+              {offline && <CheckCircle2 aria-label="Available offline" className="downloaded-source" size={13} />}
+              {external && <Cloud aria-label="External source" className="external-source" size={12} />}
+              <ArtistLinks
+                artist={song.artist}
+                artistId={song.artistId}
+                artists={song.artists}
+                className="track-row__artists"
+                displayArtist={song.displayArtist}
+                onOpenArtist={onOpenArtist}
+                stopPropagation
+              />
+            </span>
+          </span>
+        </span>
+        {showAlbum && <span className="track-row__album" role="gridcell">
+          {song.albumId && onOpenAlbum ? <button onClick={(event) => { event.stopPropagation(); onOpenAlbum(song.albumId!); }} type="button">{song.album}</button> : song.album}
+        </span>}
+        {showDateAdded && <span className="track-row__added" role="gridcell">{formatAdded(song.created) ?? ""}</span>}
+        {showQuality && <span className="track-row__quality" role="gridcell">{quality}</span>}
+        <span className="track-row__duration" role="gridcell">
+          {transfer?.status === "downloading" && <small className="download-progress-label">{transfer.total ? `${Math.min(100, Math.round(transfer.received / transfer.total * 100))}%` : "Downloading"}</small>}
+          {onToggleStar ? (
+            <button className={liked ? "track-like track-like--active" : "track-like"} aria-label={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} onClick={(event) => { event.stopPropagation(); onToggleStar(song); }} title={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} type="button">
+              <LikeGlyph liked={liked} />
+            </button>
+          ) : <span className="track-like-slot" />}
+          <span className="track-row__time">{formatDuration(song.duration)}</span>
+          {onMenu ? (
+            <button
+              aria-label={`More options for ${song.title}`}
+              className="track-menu"
+              onClick={(event) => { event.stopPropagation(); onMenu(song, index, event); }}
+              onKeyDown={(event) => {
+                // The focused button owns activation keys before the row's playback shortcuts.
+                if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+              }}
+              title={`More options for ${song.title}`}
+              type="button"
+            ><MoreHorizontal size={17} /></button>
+          ) : <span className="track-like-slot" />}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div aria-label="Songs" aria-rowcount={songs.length + 1} className={columns} role="grid">
       <div className="track-row track-row--header" role="row">
@@ -190,100 +326,21 @@ export function TrackTable({
         {showQuality && <span role="columnheader">Quality</span>}
         <span aria-label="Duration" className="track-row__duration-header" role="columnheader"><Clock3 size={15} /></span>
       </div>
-      {songs.map((song, index) => {
-        const active = index === activeIndex;
-        const selected = selectedIds?.has(`${song.id}-${index}`) ?? false;
-        const external = Boolean(parseExternalSource(song.id));
-        const offline = downloadedIds?.has(song.id) ?? false;
-        const transfer = downloadProgress?.[song.id];
-        const liked = isLiked ? isLiked(song) : Boolean(song.starred);
-        const quality = [song.bitRate ? `${song.bitRate} kbps` : undefined, song.suffix?.toUpperCase()].filter(Boolean).join(" · ");
-        return (
-          <div
-            aria-selected={selected}
-            className={`${active ? "track-row track-row--active" : "track-row"}${selected ? " track-row--selected" : ""}${dropTarget === index ? " track-row--drop" : ""}`}
-            key={`${song.id}-${index}`}
-            onClick={(event) => onSelect?.(song, index, event)}
-            onContextMenu={(event) => { event.preventDefault(); onMenu?.(song, index, event); }}
-            onDoubleClick={() => onPlay(index)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                onPlay(index);
-                return;
-              }
-              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-              const rows = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role='row'][tabindex='0']") ?? []);
-              const current = rows.indexOf(event.currentTarget);
-              const next = event.key === "ArrowDown" ? Math.min(rows.length - 1, current + 1) : Math.max(0, current - 1);
-              event.preventDefault();
-              rows[next]?.focus();
-            }}
-            role="row"
-            aria-rowindex={index + 2}
-            data-search-result
-            data-track-row
-            draggable
-            onDragEnd={() => { dragFrom.current = undefined; setDropTarget(undefined); }}
-            onDragLeave={() => setDropTarget((value) => value === index ? undefined : value)}
-            onDragOver={onReorder ? (event) => { if (dragFrom.current === undefined) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(index); } : undefined}
-            onDragStart={(event) => {
-              // Dragging a row that is part of a selection drags the selection.
-              const ids = selectedIds?.has(`${song.id}-${index}`)
-                ? songs.filter((item, itemIndex) => selectedIds.has(`${item.id}-${itemIndex}`)).map((item) => item.id)
-                : [song.id];
-              event.dataTransfer.setData(SONG_DRAG_TYPE, JSON.stringify(ids));
-              event.dataTransfer.setData("text/plain", song.title);
-              event.dataTransfer.effectAllowed = "copyMove";
-              dragFrom.current = ids.length === 1 ? index : undefined;
-            }}
-            onDrop={onReorder ? (event) => {
-              const from = dragFrom.current;
-              dragFrom.current = undefined;
-              setDropTarget(undefined);
-              if (from === undefined || from === index) return;
-              event.preventDefault();
-              onReorder(from, index);
-            } : undefined}
-            tabIndex={0}
-          >
-            <span className="track-row__index-cell" role="gridcell"><button className="track-row__index" aria-label={active && isPlaying ? `Pause ${song.title}` : `Play ${song.title}`} onClick={(event) => { event.stopPropagation(); onPlay(index); }} type="button">
-              {active && isPlaying
-                ? <><span className="playing-bars" aria-hidden="true"><i /><i /><i /></span><Pause className="track-row__hover-play" fill="currentColor" size={14} /></>
-                : <><span>{index + 1}</span><Play className="track-row__hover-play" fill="currentColor" size={14} /></>}
-            </button></span>
-            <span className="track-row__title" role="gridcell">
-              {showArtwork && <MediaArtwork alt="" className="track-row__art" coverArt={song.coverArt} />}
-              <span className="track-row__copy">
-                <strong>{song.title}</strong>
-                <span className="track-row__subtitle">
-                  {song.explicitStatus && song.explicitStatus !== "clean" && <span aria-label="Explicit" className="explicit-badge">E</span>}
-                  {offline && <CheckCircle2 aria-label="Available offline" className="downloaded-source" size={13} />}
-                  {external && <Cloud aria-label="External source" className="external-source" size={12} />}
-                  {song.artistId && onOpenArtist ? (
-                    <button onClick={(event) => { event.stopPropagation(); onOpenArtist(song.artistId!); }} type="button">{song.artist}</button>
-                  ) : <small>{song.artist}</small>}
-                </span>
-              </span>
-            </span>
-            {showAlbum && <span className="track-row__album" role="gridcell">
-              {song.albumId && onOpenAlbum ? <button onClick={(event) => { event.stopPropagation(); onOpenAlbum(song.albumId!); }} type="button">{song.album}</button> : song.album}
-            </span>}
-            {showDateAdded && <span className="track-row__added" role="gridcell">{formatAdded(song.created) ?? ""}</span>}
-            {showQuality && <span className="track-row__quality" role="gridcell">{quality}</span>}
-            <span className="track-row__duration" role="gridcell">
-              {transfer?.status === "downloading" && <small className="download-progress-label">{transfer.total ? `${Math.min(100, Math.round(transfer.received / transfer.total * 100))}%` : "Downloading"}</small>}
-              {onToggleStar ? (
-                <button className={liked ? "track-like track-like--active" : "track-like"} aria-label={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} onClick={(event) => { event.stopPropagation(); onToggleStar(song); }} title={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} type="button">
-                  <LikeGlyph liked={liked} />
-                </button>
-              ) : <span className="track-like-slot" />}
-              <span className="track-row__time">{formatDuration(song.duration)}</span>
-              {onMenu ? <button aria-label={`More options for ${song.title}`} className="track-menu" onClick={(event) => { event.stopPropagation(); onMenu(song, index, event); }} title={`More options for ${song.title}`} type="button"><MoreHorizontal size={17} /></button> : <span className="track-like-slot" />}
-            </span>
-          </div>
-        );
-      })}
+      {discGroups ? (
+        discGroups.map(([discNumber, tracks]) => (
+          <Fragment key={`disc-${discNumber}`}>
+            <div className="track-table__disc-divider" role="row" aria-label={`Disc ${discNumber}`}>
+              <div className="track-table__disc-heading" role="gridcell">
+                <Disc3 size={18} aria-hidden="true" />
+                <h2>Disc {discNumber}</h2>
+              </div>
+            </div>
+            {tracks.map(({ song, index, discTrackIndex }) => renderRow(song, index, discTrackIndex))}
+          </Fragment>
+        ))
+      ) : (
+        songs.map((song, index) => renderRow(song, index, index))
+      )}
     </div>
   );
 }

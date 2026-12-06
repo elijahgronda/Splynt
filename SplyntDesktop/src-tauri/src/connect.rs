@@ -1,4 +1,5 @@
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use crate::connect_known::{Discovery, Encounter, Session as KnownSession, Store as KnownStore};
+use mdns_sd::{DaemonEvent, RecvTimeoutError, ServiceDaemon, ServiceEvent, ServiceInfo};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,6 +69,8 @@ pub(crate) struct ConnectPlayback {
     )]
     pub(crate) cover_art_id: Option<String>,
     pub(crate) is_playing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) buffering: Option<bool>,
     pub(crate) position: f64,
     pub(crate) duration: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -317,6 +320,12 @@ struct WireMessage {
     peer: Option<ConnectPeer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<ConnectCommand>,
+    #[serde(
+        default,
+        deserialize_with = "crate::connect_known::decode_discovery",
+        skip_serializing_if = "Option::is_none"
+    )]
+    discovery: Option<Discovery>,
 }
 
 struct PeerEntry {
@@ -340,10 +349,18 @@ struct PendingProbe {
 struct DiscoveredService {
     socket: SocketAddr,
     last_attempt: Instant,
+    /// The peer answered with another account's fingerprint, usually because
+    /// one side still has an old server address. It is retried once a minute
+    /// rather than every three seconds.
+    rejected: bool,
 }
+
+const RETRY_INTERVAL: Duration = Duration::from_secs(3);
+const REJECTED_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 struct Runtime {
     alive: AtomicBool,
+    port: u16,
     authentication: String,
     local_peer: Mutex<ConnectPeer>,
     /// When the webview last published playback. A frame written later, the
@@ -365,6 +382,8 @@ struct Runtime {
     undecodable_frames: AtomicU64,
     last_undecodable_report: Mutex<Option<Instant>>,
     mdns: ServiceDaemon,
+    known_session: Option<KnownSession>,
+    discovery: Mutex<Option<Discovery>>,
 }
 
 #[derive(Default)]
@@ -376,6 +395,7 @@ impl SplyntConnectState {
         server: &str,
         username: &str,
         password: &str,
+        account_id: &str,
     ) -> Result<(), String> {
         self.stop();
         let authentication = fingerprint(server, username, password);
@@ -394,9 +414,6 @@ impl SplyntConnectState {
         };
         let listener = TcpListener::bind("0.0.0.0:0")
             .map_err(|error| format!("Splynt Connect could not open a local listener: {error}"))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|error| format!("Splynt Connect could not configure its listener: {error}"))?;
         let port = listener
             .local_addr()
             .map_err(|error| format!("Splynt Connect could not read its local port: {error}"))?
@@ -428,6 +445,7 @@ impl SplyntConnectState {
 
         let runtime = Arc::new(Runtime {
             alive: AtomicBool::new(true),
+            port,
             authentication,
             local_peer: Mutex::new(ConnectPeer {
                 id: device_id,
@@ -451,12 +469,15 @@ impl SplyntConnectState {
             undecodable_frames: AtomicU64::new(0),
             last_undecodable_report: Mutex::new(None),
             mdns,
+            known_session: known_store().map(|store| store.activate(account_id)),
+            discovery: Mutex::new(None),
         });
         *self
             .0
             .lock()
             .map_err(|_| "Splynt Connect state is unavailable.".to_string())? =
             Some(runtime.clone());
+        start_address_monitor(runtime.clone(), port);
         start_listener(runtime.clone(), listener);
         start_browser(runtime.clone(), instance_name)?;
         start_heartbeat(runtime);
@@ -466,13 +487,26 @@ impl SplyntConnectState {
     pub(crate) fn stop(&self) {
         let runtime = self.0.lock().ok().and_then(|mut value| value.take());
         if let Some(runtime) = runtime {
-            runtime.alive.store(false, Ordering::Relaxed);
+            runtime.alive.store(false, Ordering::SeqCst);
+            if let Some(session) = &runtime.known_session {
+                session.stop();
+            }
             let _ = runtime.mdns.shutdown();
+            let _ = TcpStream::connect_timeout(
+                &SocketAddr::from(([127, 0, 0, 1], runtime.port)),
+                Duration::from_millis(250),
+            );
         }
     }
 
     fn runtime(&self) -> Option<Arc<Runtime>> {
         self.0.lock().ok().and_then(|value| value.clone())
+    }
+}
+
+impl Drop for SplyntConnectState {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -591,21 +625,71 @@ pub(crate) fn send_connect_command(
         &WireMessage {
             kind: "command".to_string(),
             authentication: runtime.authentication.clone(),
+            discovery: None,
             peer: None,
             command: Some(command),
         },
     )
 }
 
+fn known_store() -> Option<&'static KnownStore> {
+    static STORE: OnceLock<KnownStore> = OnceLock::new();
+    let directory = DEVICE_ID_PATH
+        .get()?
+        .parent()?
+        .join("connect-known-devices");
+    Some(STORE.get_or_init(|| KnownStore::new(directory)))
+}
+
+pub(crate) fn forget_known_devices(account_id: &str) {
+    if let Some(store) = known_store() {
+        store.remove(account_id);
+    }
+}
+
+fn start_address_monitor(runtime: Arc<Runtime>, port: u16) {
+    let monitor = runtime.mdns.monitor().ok();
+    thread::spawn(move || {
+        let refresh = || {
+            let snapshot = Discovery::local(port);
+            if let Ok(mut value) = runtime.discovery.lock() {
+                *value = snapshot;
+            }
+        };
+        refresh();
+        let Some(monitor) = monitor else { return };
+        while runtime.alive.load(Ordering::Relaxed) {
+            match monitor.recv_timeout(Duration::from_secs(1)) {
+                Ok(DaemonEvent::IpAdd(_) | DaemonEvent::IpDel(_)) => {
+                    thread::sleep(Duration::from_millis(250));
+                    while monitor.try_recv().is_ok() {}
+                    refresh();
+                }
+                // A closed channel returns at once, so looping on it would
+                // spin a core.
+                Err(RecvTimeoutError::Disconnected) => break,
+                _ => {}
+            }
+        }
+    });
+}
+
 fn start_listener(runtime: Arc<Runtime>, listener: TcpListener) {
     thread::spawn(move || {
         while runtime.alive.load(Ordering::Relaxed) {
             match listener.accept() {
-                Ok((stream, _)) => adopt_stream(runtime.clone(), stream, None),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(160))
+                Ok((stream, _)) => {
+                    if !runtime.alive.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    adopt_stream(runtime.clone(), stream, None);
                 }
-                Err(_) => thread::sleep(Duration::from_millis(500)),
+                Err(_) => {
+                    if !runtime.alive.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(500));
+                }
             }
         }
     });
@@ -634,13 +718,19 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                     };
                     let socket = SocketAddr::new(address.to_ip_addr(), service.get_port());
                     if let Ok(mut discovered) = runtime.discovered.lock() {
-                        discovered.insert(
-                            fullname,
-                            DiscoveredService {
-                                socket,
-                                last_attempt: Instant::now() - Duration::from_secs(10),
-                            },
-                        );
+                        let still_rejected = discovered
+                            .get(&fullname)
+                            .is_some_and(|known| known.rejected && known.socket == socket);
+                        if !still_rejected {
+                            discovered.insert(
+                                fullname,
+                                DiscoveredService {
+                                    socket,
+                                    last_attempt: Instant::now() - Duration::from_secs(10),
+                                    rejected: false,
+                                },
+                            );
+                        }
                     }
                 }
                 Ok(ServiceEvent::ServiceRemoved(_, fullname)) => {
@@ -651,6 +741,7 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                         routes.remove(&fullname);
                     }
                 }
+                Err(RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }
 
@@ -670,7 +761,12 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                     let is_connected = connected
                         .get(fullname)
                         .is_some_and(|peer_id| live_peers.contains(peer_id));
-                    if !is_connected && service.last_attempt.elapsed() >= Duration::from_secs(3) {
+                    let interval = if service.rejected {
+                        REJECTED_RETRY_INTERVAL
+                    } else {
+                        RETRY_INTERVAL
+                    };
+                    if !is_connected && service.last_attempt.elapsed() >= interval {
                         service.last_attempt = Instant::now();
                         attempts.push((fullname.clone(), service.socket));
                     }
@@ -729,6 +825,7 @@ fn probe_clocks(runtime: &Arc<Runtime>) {
             &WireMessage {
                 kind: "command".to_string(),
                 authentication: runtime.authentication.clone(),
+                discovery: None,
                 peer: None,
                 command: Some(ConnectCommand {
                     time: Some(ConnectTimeProbe {
@@ -817,6 +914,11 @@ fn best_clock_offsets(runtime: &Arc<Runtime>) -> HashMap<String, f64> {
 }
 
 fn adopt_stream(runtime: Arc<Runtime>, stream: TcpStream, source: Option<String>) {
+    // On Windows and macOS an accepted socket inherits the listener's
+    // non-blocking mode. A non-blocking socket ignores the read timeout, so
+    // `read_connection` would get WouldBlock back at once and spin a core per
+    // connection. Desktop 1.2.0 did exactly that.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     // Without this a peer that stops reading — a laptop that sleeps, a device
     // that drops off Wi-Fi — fills its socket buffer and blocks `write_all`
@@ -844,6 +946,7 @@ fn read_connection(
     source: Option<String>,
 ) {
     let mut buffer = Vec::new();
+    let mut learned_bonjour = false;
     let mut chunk = [0_u8; 65_536];
     while runtime.alive.load(Ordering::Relaxed) {
         match stream.read(&mut chunk) {
@@ -855,9 +958,14 @@ fn read_connection(
                     // network rather than this process's JSON decoder.
                     let arrived_at = unix_millis();
                     match serde_json::from_slice::<WireMessage>(&frame) {
-                        Ok(message) => {
-                            handle_wire(&runtime, &writer, source.as_deref(), message, arrived_at)
-                        }
+                        Ok(message) => handle_wire(
+                            &runtime,
+                            &writer,
+                            source.as_deref(),
+                            &mut learned_bonjour,
+                            message,
+                            arrived_at,
+                        ),
                         // A frame that will not parse used to vanish here. That
                         // silence is how a wire incompatibility survived from
                         // this file's first commit: an unreadable invitation
@@ -911,14 +1019,89 @@ fn drain_frames(buffer: &mut Vec<u8>) -> Vec<Vec<u8>> {
     frames
 }
 
+fn learn_device(
+    runtime: &Arc<Runtime>,
+    writer: &Arc<Mutex<TcpStream>>,
+    source: Option<&str>,
+    learned_bonjour: &mut bool,
+    peer: &ConnectPeer,
+    discovery: Option<Discovery>,
+) {
+    let Some(session) = &runtime.known_session else {
+        return;
+    };
+    let remote = writer
+        .lock()
+        .ok()
+        .and_then(|stream| stream.peer_addr().ok());
+    let services = runtime
+        .discovered
+        .lock()
+        .map(|values| {
+            values
+                .iter()
+                .map(|(name, service)| (name.clone(), service.socket))
+                .collect::<HashMap<_, _>>()
+        })
+        .unwrap_or_default();
+    if let Some(source) = source {
+        if services.get(source).copied() == remote && remote.is_some() {
+            *learned_bonjour = true;
+        }
+    } else if let Some(remote) = remote {
+        let routes = runtime
+            .service_routes
+            .lock()
+            .map(|routes| routes.clone())
+            .unwrap_or_default();
+        if routes.iter().any(|(name, id)| {
+            id == &peer.id
+                && services
+                    .get(name)
+                    .is_some_and(|socket| socket.ip() == remote.ip())
+        }) {
+            *learned_bonjour = true;
+        }
+    }
+    let local_id = runtime
+        .local_peer
+        .lock()
+        .map(|p| p.id.clone())
+        .unwrap_or_default();
+    session.record(Encounter {
+        local_id,
+        peer_id: peer.id.clone(),
+        name: peer.name.clone(),
+        platform: peer.platform.clone(),
+        bonjour: *learned_bonjour,
+        observed: if source.is_some() { remote } else { None },
+        discovery,
+    });
+}
+
 fn handle_wire(
     runtime: &Arc<Runtime>,
     writer: &Arc<Mutex<TcpStream>>,
     source: Option<&str>,
+    learned_bonjour: &mut bool,
     message: WireMessage,
     arrived_at: f64,
 ) {
     if message.authentication != runtime.authentication {
+        // Another account, or the same account on an older server address.
+        // The frame still gets no reply, but the socket closes: left open,
+        // every redial kept one more connection and one more thread alive.
+        if let Some(source) = source {
+            if let Ok(mut discovered) = runtime.discovered.lock() {
+                if let Some(service) = discovered.get_mut(source) {
+                    service.rejected = true;
+                    service.last_attempt = Instant::now();
+                }
+            }
+        }
+        if let Ok(stream) = writer.lock() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
         return;
     }
     match message.kind.as_str() {
@@ -934,6 +1117,14 @@ fn handle_wire(
             if !valid_peer(&peer) {
                 return;
             }
+            learn_device(
+                runtime,
+                writer,
+                source,
+                learned_bonjour,
+                &peer,
+                message.discovery,
+            );
             sanitize_playback(&mut peer.playback);
             peer.updated_at = apple_reference_time();
             let mut changed = true;
@@ -989,6 +1180,7 @@ fn handle_wire(
                             &WireMessage {
                                 kind: "command".to_string(),
                                 authentication: runtime.authentication.clone(),
+                                discovery: None,
                                 peer: None,
                                 command: Some(ConnectCommand {
                                     time: Some(reply),
@@ -1019,6 +1211,7 @@ fn handle_wire(
                                 &WireMessage {
                                     kind: "command".to_string(),
                                     authentication: runtime.authentication.clone(),
+                                    discovery: None,
                                     peer: None,
                                     command: Some(ConnectCommand {
                                         queue: Some(queue),
@@ -1084,7 +1277,14 @@ fn note_undecodable_frame(runtime: &Arc<Runtime>, frame: &[u8]) {
         }
         *last = Some(Instant::now());
     }
-    let text = String::from_utf8_lossy(&frame[..frame.len().min(400)]);
+    let text = if frame
+        .windows(b"\"discovery\"".len())
+        .any(|part| part == b"\"discovery\"")
+    {
+        std::borrow::Cow::Borrowed("<discovery frame omitted>")
+    } else {
+        String::from_utf8_lossy(&frame[..frame.len().min(400)])
+    };
     let redacted = redact_fingerprint(&text);
     let mut detail = serde_json::Map::new();
     detail.insert("total".into(), Value::from(total));
@@ -1321,6 +1521,11 @@ fn send_state(runtime: &Arc<Runtime>, connection: &Arc<Mutex<TcpStream>>) -> boo
         &WireMessage {
             kind: "state".to_string(),
             authentication: runtime.authentication.clone(),
+            discovery: runtime
+                .discovery
+                .lock()
+                .ok()
+                .and_then(|value| value.clone()),
             peer: Some(peer),
             command: None,
         },
@@ -1333,7 +1538,13 @@ fn send_state(runtime: &Arc<Runtime>, connection: &Arc<Mutex<TcpStream>>) -> boo
 /// stale, and a receiver projecting from its own receive time then drew a
 /// progress bar that jumped backwards every heartbeat.
 fn position_at_send(playback: &ConnectPlayback, since_publish: f64) -> f64 {
-    if !playback.is_playing || !since_publish.is_finite() || since_publish <= 0.0 {
+    // A buffering player is not moving, so its frame keeps the position it
+    // published rather than one projected forward over silence.
+    if !playback.is_playing
+        || playback.buffering == Some(true)
+        || !since_publish.is_finite()
+        || since_publish <= 0.0
+    {
         return playback.position;
     }
     let moved = playback.position + since_publish;
@@ -1541,6 +1752,24 @@ mod tests {
     /// too. Each side asserting the shape it already produced is how the ID
     /// casing split went unnoticed for months, so both now check one file.
     const FIXTURES: &str = include_str!("../../../docs/connect/wire-fixtures.json");
+
+    #[test]
+    fn shared_discovery_frames_preserve_legacy_state() {
+        for case in fixtures()["discoveryFrames"].as_array().unwrap() {
+            let message: WireMessage = serde_json::from_value(case["frame"].clone()).unwrap();
+            assert_eq!(message.peer.as_ref().unwrap().id, "phone");
+            assert_eq!(
+                message.discovery.is_some(),
+                case["accepted"].as_bool().unwrap()
+            );
+            let value = serde_json::to_value(message).unwrap();
+            if case["accepted"] == true {
+                assert_eq!(value["discovery"], case["frame"]["discovery"]);
+            } else {
+                assert!(value.get("discovery").is_none());
+            }
+        }
+    }
 
     fn fixtures() -> Value {
         serde_json::from_str(FIXTURES).expect("the shared fixtures file is valid JSON")
@@ -1967,6 +2196,7 @@ mod tests {
         let frame = WireMessage {
             kind: "command".to_string(),
             authentication: "fingerprint".to_string(),
+            discovery: None,
             peer: None,
             command: Some(ConnectCommand {
                 name: "pause".to_string(),

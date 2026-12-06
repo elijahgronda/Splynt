@@ -22,6 +22,78 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
+### 1.3.0, 2026-12-04
+
+A big one. Most of what was iPhone-only is on desktop now, and the CPU leak
+from Discord is fixed.
+
+Fixes:
+
+- Fixed CPU use climbing the longer the app stayed open. Every connection from
+  another Splynt device could keep a whole CPU core busy, and after a server
+  address change the other devices reconnected every few seconds, so it kept
+  piling up. Thanks for the report!
+- A device signed in with a different server address gets retried once a
+  minute now instead of every three seconds, and its connection gets closed
+  instead of left open.
+- When playback stalls, the song reloads at the same spot instead of sitting
+  at 0:00, and "Playback was blocked" shows up a lot less.
+- Dragging in the queue reaches the very first and last spots.
+- Lyrics on a phone controlling the desktop stay in sync.
+- Splynt Connect checks on other devices less often while nothing's playing,
+  and the lyric index stops rewriting its file over and over.
+- The equalizer has a note about Bluetooth. On a Mac with Bluetooth
+  headphones it can make the speed and pitch wobble, and turning it off fixes
+  that.
+
+New stuff:
+
+- Sleep timer, including "end of track". It's in the full player menu and the
+  playing song's right-click menu, Alt+Shift+T works too, and a moon shows in
+  the player bar while it's running.
+- ReplayGain volume leveling, by track or by album.
+- 1 to 5 star ratings and a dislike in the right-click menu.
+- AudioMuse! Make a playlist from a prompt, or a journey between two songs.
+- A server can have more than one address, like one for home and one for
+  away, and Splynt switches to whichever one answers.
+- Accent colors and a photo background with blur and brightness.
+- Word-by-word lyrics for songs that have word timings.
+- Empty search shows genres and decades to browse.
+- Artist pages split into Albums, EPs and Singles, and Compilations.
+- Songs with more than one artist link to each artist.
+- Playlists: edit the description, make it public or private, upload a custom
+  cover, get a warning before adding a song that's already in it, and get
+  suggested songs at the bottom.
+- Reshuffle in the queue. Songs added by hand stay where they are.
+- A signal path sheet with the format, bitrate, bit depth, sample rate and
+  whether it's transcoded, plus a stream quality switch.
+- Stats has a 24-hour listening clock and pages for each artist and album.
+- Start a library scan from Settings and watch it finish.
+- Scrobbles that fail while offline get saved and sent once the server's back.
+- Albums with more than one disc show where each disc starts.
+- Shuffle belongs to each album and playlist, like on the iPhone.
+- The queue and lyrics panel stays docked at every window size, and Home
+  shelves have arrows and Show all.
+
+Also in this one:
+
+
+- Playback stops rewriting its recovery queue while idle and saves the playhead when paused.
+- Library ordering stays cached during playback and updates when the library, sort, pins or recent items change.
+- The Devices panel is one plain row per device now, with square cover art and the controls right next to the song.
+- Settings is laid out like the iPhone app: Account and server first, then Listening, Downloads and offline, Look and feel, Library, and About and help. There's a search box and jump links at the top.
+- Switch between saved servers right from Settings, with a checkmark on the one you're using. Each server has its own page where you can rename it, change its sign-in or remove it.
+- Signing out keeps your server saved. Removing a server tells you how much storage it frees and deletes its downloads.
+- The sign-in screen lists your saved servers first. Advanced has the self-signed certificate option and custom headers for a login gate, and an unencrypted http:// address gets a warning.
+- Connection errors say what went wrong in plain words instead of a raw network error.
+- When this computer is controlling another device, Add to queue and starting something only say they worked once that device confirms it, and say so when it doesn't.
+- The queue of a phone you're controlling shows up even when it's playing a song this computer can't look up.
+- No more logo in the top bar, and no empty gap above Your Library.
+- Album and playlist pages don't show two play buttons while scrolling. The small one appears once the big one scrolls away.
+- Albums, playlists and artists you've opened before show up instantly and refresh in the background.
+- Save queue as playlist moved into the queue's ⋯ menu.
+- Right-click menus match Spotify: no Play or Open, albums have Go to artist, artists have Go to artist radio.
+
 ### 1.2.0, 2026-10-06
 
 The queue finally works like the iPhone app, plus a bunch of stuff that was

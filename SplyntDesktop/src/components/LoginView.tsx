@@ -1,226 +1,159 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Eye, EyeOff, Globe2, LockKeyhole, Server, Trash2, UserRound } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
-import { useDialogFocus } from "../hooks/useDialogFocus";
-import type { ConnectedLibrary, ConnectRequest, SavedProfileSummary } from "../types";
+import { ArrowLeft, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { connectionErrorText, isPasswordRejected } from "../lib/serverErrors";
+import type { ConnectedLibrary, ConnectRequest, SavedProfileDetails, SavedProfileSummary } from "../types";
 import { Brand } from "./Brand";
+import { RemoveServerDialog, SavedServerRow, serverName } from "./SavedServers";
+import { ServerForm, type ServerFormValues } from "./ServerForm";
 
 type LoginViewProps = {
   initialError?: string;
   onConnected: (library: ConnectedLibrary) => void;
 };
 
+/** Which form is open, and what it was opened for. */
+type FormState = { profile?: SavedProfileSummary; initial?: Partial<ServerFormValues>; error?: string };
+
+/// The front door has two forms, as on iOS. With no saved server it is the
+/// sign-in form. With saved servers it is Choose a server: one row per
+/// server, a click signs in with the saved password, and Add a server sits
+/// below the list.
 export function LoginView({ initialError, onConnected }: LoginViewProps) {
-  const [server, setServer] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
-  const [allowsSelfSigned, setAllowsSelfSigned] = useState(false);
-  const [showsPassword, setShowsPassword] = useState(false);
-  const [isConnecting, setIsConnecting] = useState(false);
+  const [profiles, setProfiles] = useState<SavedProfileSummary[]>();
+  const [form, setForm] = useState<FormState>();
   const [connectingProfile, setConnectingProfile] = useState<string>();
-  const [profiles, setProfiles] = useState<SavedProfileSummary[]>([]);
-  const [profileToForget, setProfileToForget] = useState<SavedProfileSummary>();
+  const [profileToRemove, setProfileToRemove] = useState<SavedProfileSummary>();
   const [error, setError] = useState<string | undefined>(initialError);
 
-  const canConnect = server.trim() && username.trim() && password;
-
-  useEffect(() => {
-    let active = true;
-    invoke<SavedProfileSummary[]>("list_profiles")
-      .then((saved) => active && setProfiles(Array.isArray(saved) ? saved : []))
-      .catch(() => undefined);
-    return () => { active = false };
+  const loadProfiles = useCallback(async () => {
+    const saved = await invoke<SavedProfileSummary[]>("list_profiles").catch(() => []);
+    const list = Array.isArray(saved) ? saved : [];
+    setProfiles(list);
+    return list;
   }, []);
 
+  useEffect(() => { void loadProfiles(); }, [loadProfiles]);
+
+  /// A refused password opens the form with the address and username filled
+  /// in, the password empty and the reason shown.
+  async function openForPassword(profile: SavedProfileSummary) {
+    const details = await invoke<SavedProfileDetails>("profile_details", { profileId: profile.id }).catch(() => undefined);
+    setError(undefined);
+    setForm({
+      profile,
+      initial: details
+        ? { server: details.server, username: details.username, allowsSelfSigned: details.allowsSelfSigned, headers: details.headers }
+        : { username: profile.username, server: profile.displayHost },
+      error: "The server didn't accept the saved password. Enter it again to sign in.",
+    });
+  }
+
   async function connectSaved(profile: SavedProfileSummary) {
-    if (isConnecting || connectingProfile) return;
+    if (connectingProfile) return;
+    if (profile.passwordRejected) {
+      await openForPassword(profile);
+      return;
+    }
     setError(undefined);
     setConnectingProfile(profile.id);
     try {
       onConnected(await invoke<ConnectedLibrary>("connect_profile", { profileId: profile.id }));
     } catch (reason) {
-      setError(typeof reason === "string" ? reason : "Splynt could not connect to that saved server.");
+      if (isPasswordRejected(reason)) {
+        await loadProfiles();
+        await openForPassword(profile);
+      } else {
+        setError(connectionErrorText(reason, `Splynt couldn't reach ${serverName(profile)}.`));
+      }
     } finally {
       setConnectingProfile(undefined);
     }
   }
 
-  async function forgetSaved(profile: SavedProfileSummary) {
+  async function removeSaved(profile: SavedProfileSummary) {
     try {
-      await invoke("forget_profile", { profileId: profile.id });
-      setProfiles((items) => items.filter((item) => item.id !== profile.id));
-      setProfileToForget(undefined);
+      await invoke("forget_profile", { profileId: profile.id, deleteFiles: true });
     } catch (reason) {
-      setError(typeof reason === "string" ? reason : "That saved server could not be forgotten.");
+      setError(connectionErrorText(reason, "That server could not be removed."));
     }
+    setProfileToRemove(undefined);
+    await loadProfiles();
   }
 
-  async function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canConnect || isConnecting) return;
-
-    setError(undefined);
-    setIsConnecting(true);
-    const request: ConnectRequest = {
-      server: server.trim(),
-      username: username.trim(),
-      password,
-      allowsSelfSigned,
-      rememberMe,
-    };
-
-    try {
-      const library = await invoke<ConnectedLibrary>("connect_server", { request });
-      onConnected(library);
-    } catch (reason) {
-      setError(typeof reason === "string" ? reason : "Splynt could not connect to that server.");
-    } finally {
-      setIsConnecting(false);
-    }
+  async function connect(request: ConnectRequest) {
+    const profileId = form?.profile?.id;
+    onConnected(await invoke<ConnectedLibrary>("connect_server", profileId ? { request, profileId } : { request }));
   }
+
+  const hasSaved = Boolean(profiles?.length);
+  const showsForm = Boolean(form) || (profiles !== undefined && !hasSaved);
+  const title = form?.profile
+    ? `Sign in to ${serverName(form.profile)}`
+    : hasSaved ? "Add a server" : "Connect to your server";
 
   return (
     <main className="login-page" data-tauri-drag-region>
       <div className="login-page__glow" aria-hidden="true" />
       <section className="login-card" aria-labelledby="login-title">
-        <Brand />
-        <div className="login-card__intro">
-          <p className="eyebrow">YOUR MUSIC, EVERYWHERE</p>
-          <h1 id="login-title">Connect to your server</h1>
-          <p>Sign in to your Navidrome or Subsonic-compatible library.</p>
+        <div className="login-card__top">
+          {showsForm && hasSaved && (
+            <button aria-label="Back to saved servers" className="login-back" onClick={() => setForm(undefined)} type="button">
+              <ArrowLeft size={18} />
+            </button>
+          )}
+          <Brand />
         </div>
 
-        {profiles.length > 0 && (
-          <section className="saved-profiles" aria-label="Saved servers">
-            <h2>Saved servers</h2>
-            {profiles.map((profile) => (
-              <div className="saved-profile" key={profile.id}>
-                <button className="saved-profile__connect" disabled={Boolean(connectingProfile) || isConnecting} onClick={() => void connectSaved(profile)} type="button">
-                  <span><strong>{profile.displayHost}</strong><small>{profile.username}{profile.allowsSelfSigned ? " · Self-signed TLS" : ""}</small></span>
-                  {connectingProfile === profile.id ? <span className="spinner" aria-hidden="true" /> : <Server size={17} />}
-                </button>
-                <button aria-label={`Forget ${profile.displayHost}`} className="saved-profile__forget" onClick={() => setProfileToForget(profile)} title="Forget saved server" type="button"><Trash2 size={15} /></button>
-              </div>
-            ))}
-            <div className="login-divider"><span>or connect another server</span></div>
-          </section>
+        {profiles === undefined ? (
+          <div className="login-loading"><span className="spinner" aria-hidden="true" /></div>
+        ) : showsForm ? (
+          <>
+            <div className="login-card__intro">
+              <h1 id="login-title">{title}</h1>
+              <p>Splynt streams from your own Navidrome or Subsonic-compatible library. Nothing leaves your network.</p>
+            </div>
+            <ServerForm
+              initial={form?.initial}
+              initialError={form?.error ?? error}
+              // Remounted per server, so a prefilled form never keeps the last one's values.
+              key={form?.profile?.id ?? "new"}
+              onSubmit={connect}
+              submitLabel={form?.profile ? "Sign in" : "Connect"}
+            />
+          </>
+        ) : (
+          <>
+            <div className="login-card__intro">
+              <h1 id="login-title">Choose a server</h1>
+            </div>
+            <div className="saved-servers" aria-label="Saved servers" role="group">
+              {profiles.map((profile) => (
+                <div className="saved-servers__item" key={profile.id}>
+                  <SavedServerRow
+                    busy={connectingProfile === profile.id}
+                    disabled={Boolean(connectingProfile)}
+                    onSelect={() => void connectSaved(profile)}
+                    profile={profile}
+                  />
+                  <button aria-label={`Remove ${serverName(profile)}`} className="saved-servers__remove" onClick={() => setProfileToRemove(profile)} title="Remove server" type="button"><Trash2 size={15} /></button>
+                </div>
+              ))}
+            </div>
+            {error && <div className="login-error" role="alert">{error}</div>}
+            <button className="login-add-server" disabled={Boolean(connectingProfile)} onClick={() => { setError(undefined); setForm({}); }} type="button">
+              <Plus size={17} aria-hidden="true" /> Add a server
+            </button>
+          </>
         )}
-
-        <form onSubmit={connect}>
-          <label className="login-field">
-            <span>Server address</span>
-            <span className="login-field__control">
-              <Globe2 size={18} aria-hidden="true" />
-              <input
-                autoCapitalize="none"
-                autoCorrect="off"
-                autoFocus
-                onChange={(event) => setServer(event.target.value)}
-                placeholder="https://music.home.lan:4533"
-                spellCheck={false}
-                inputMode="url"
-                type="text"
-                value={server}
-              />
-            </span>
-          </label>
-
-          <label className="login-field">
-            <span>Username</span>
-            <span className="login-field__control">
-              <UserRound size={18} aria-hidden="true" />
-              <input
-                autoCapitalize="none"
-                autoComplete="username"
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="username"
-                spellCheck={false}
-                value={username}
-              />
-            </span>
-          </label>
-
-          <label className="login-field">
-            <span>Password</span>
-            <span className="login-field__control">
-              <LockKeyhole size={18} aria-hidden="true" />
-              <input
-                autoComplete="current-password"
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Password"
-                type={showsPassword ? "text" : "password"}
-                value={password}
-              />
-              <button
-                aria-label={showsPassword ? "Hide password" : "Show password"}
-                className="field-icon-button"
-                onClick={() => setShowsPassword((visible) => !visible)}
-                type="button"
-              >
-                {showsPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </span>
-          </label>
-
-          <label className="check-row">
-            <input
-              checked={rememberMe}
-              onChange={(event) => setRememberMe(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              Keep me signed in
-              <small>Your login is stored in this computer&apos;s secure credential vault.</small>
-            </span>
-          </label>
-
-          <label className="check-row">
-            <input
-              checked={allowsSelfSigned}
-              onChange={(event) => setAllowsSelfSigned(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              Allow self-signed certificate
-              <small>Use only for a server you trust on your local network.</small>
-            </span>
-          </label>
-
-          {error && <div className="login-error" role="alert">{error}</div>}
-
-          <button className="login-submit" disabled={!canConnect || isConnecting || Boolean(connectingProfile)} type="submit">
-            {isConnecting ? <span className="spinner" aria-hidden="true" /> : <Server size={18} aria-hidden="true" />}
-            {isConnecting ? "Connecting…" : "Connect"}
-          </button>
-        </form>
-
-        <p className="privacy-note"><LockKeyhole size={13} /> Credentials stay on this device.</p>
       </section>
-      {profileToForget && (
-        <ForgetProfileDialog
-          onCancel={() => setProfileToForget(undefined)}
-          onConfirm={() => void forgetSaved(profileToForget)}
-          profile={profileToForget}
+      {profileToRemove && (
+        <RemoveServerDialog
+          onCancel={() => setProfileToRemove(undefined)}
+          onConfirm={() => void removeSaved(profileToRemove)}
+          profile={profileToRemove}
         />
       )}
     </main>
-  );
-}
-
-function ForgetProfileDialog({ onCancel, onConfirm, profile }: { onCancel: () => void; onConfirm: () => void; profile: SavedProfileSummary }) {
-  const dialogRef = useDialogFocus<HTMLElement>(onCancel);
-  return (
-    <div className="modal-scrim">
-      <section aria-labelledby="forget-profile-title" aria-modal="true" className="desktop-modal" ref={dialogRef} role="dialog">
-        <p className="eyebrow">SAVED SERVER</p>
-        <h2 id="forget-profile-title">Forget {profile.displayHost}?</h2>
-        <p className="modal-copy">This removes the saved username and password from this computer. It does not change the server or delete cached music.</p>
-        <div>
-          <button onClick={onCancel} type="button">Cancel</button>
-          <button className="modal-danger" onClick={onConfirm} type="button">Forget server</button>
-        </div>
-      </section>
-    </div>
   );
 }

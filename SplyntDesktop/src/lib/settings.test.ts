@@ -49,8 +49,48 @@ describe("desktop settings", () => {
     expect(readSettings("three").crossfadeSeconds).toBe(12);
   });
 
+  it("defaults ReplayGain to off and restores only valid ReplayGain preferences per profile", () => {
+    expect(readSettings("old").replayGain).toEqual({ mode: "off", preampDB: 0, preventsClipping: true });
+    localStorage.setItem("splice.settings.v1:album", JSON.stringify({
+      replayGain: { mode: "album", preampDB: 99, preventsClipping: false },
+    }));
+    expect(readSettings("album").replayGain).toEqual({ mode: "album", preampDB: 15, preventsClipping: false });
+    localStorage.setItem("splice.settings.v1:invalid", JSON.stringify({
+      replayGain: { mode: "invalid", preampDB: "invalid", preventsClipping: "invalid" },
+    }));
+    expect(readSettings("invalid").replayGain).toEqual(readSettings("old").replayGain);
+  });
+
   it("defaults invalid lyric sources to server-first automatic lookup", () => {
     localStorage.setItem("splice.settings.v1:lyrics", JSON.stringify({ lyricsSource: "unknown" }));
     expect(readSettings("lyrics").lyricsSource).toBe("auto");
+  });
+
+  it("defaults older profiles to sung words and restores the saved highlight style", () => {
+    localStorage.setItem("splice.settings.v1:legacy", JSON.stringify({ lyricsAutoScroll: false }));
+    expect(readSettings("legacy")).toMatchObject({ lyricsWordHighlight: true, lyricsWordHighlightStyle: "sungWords" });
+    localStorage.setItem("splice.settings.v1:current", JSON.stringify({ lyricsWordHighlight: false, lyricsWordHighlightStyle: "currentWord" }));
+    expect(readSettings("current")).toMatchObject({ lyricsWordHighlight: false, lyricsWordHighlightStyle: "currentWord" });
+  });
+
+  it("loads AudioMuse defaults and clamps song count between 5 and 100", () => {
+    const fresh = readSettings("audiomuse-fresh");
+    expect(fresh.audioMuseEnabled).toBe(false);
+    expect(fresh.audioMuseAddress).toBe("");
+    expect(fresh.audioMuseSongCount).toBe(25);
+    expect(fresh.audioMuseLimitArtists).toBe(true);
+    expect(fresh.audioMuseRadiusSimilarity).toBe(true);
+
+    localStorage.setItem("splice.settings.v1:audiomuse-custom", JSON.stringify({
+      audioMuseEnabled: true,
+      audioMuseAddress: "https://audiomuse.example.com",
+      audioMuseToken: "token123",
+      audioMuseSongCount: 150, // exceeds max 100
+    }));
+    const loaded = readSettings("audiomuse-custom");
+    expect(loaded.audioMuseEnabled).toBe(true);
+    expect(loaded.audioMuseAddress).toBe("https://audiomuse.example.com");
+    expect(loaded.audioMuseToken).toBe("token123");
+    expect(loaded.audioMuseSongCount).toBe(100);
   });
 });

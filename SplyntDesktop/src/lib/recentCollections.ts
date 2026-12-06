@@ -32,6 +32,18 @@ export function rememberRecentCollection(scope: string, item: JumpBackInItem) {
     item,
     ...readRecentCollections(scope).filter((saved) => `${saved.kind}:${saved.id}` !== `${item.kind}:${item.id}`),
   ].slice(0, MAX_ITEMS);
+  return writeRecentCollections(scope, next);
+}
+
+export function updateRecentPlaylistCover(scope: string, id: string, coverArt: string) {
+  const items = readRecentCollections(scope);
+  const index = items.findIndex((item) => item.kind === "playlist" && item.id === id);
+  if (index === -1) return items;
+  items[index] = { ...items[index], coverArt };
+  return writeRecentCollections(scope, items);
+}
+
+function writeRecentCollections(scope: string, next: JumpBackInItem[]) {
   try {
     localStorage.setItem(storageKey(scope), JSON.stringify(next));
   } catch {

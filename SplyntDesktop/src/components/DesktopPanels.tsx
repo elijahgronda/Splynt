@@ -1,7 +1,7 @@
 import {
-  ChevronRight, Disc3, Download, GripVertical, Heart, Laptop, ListEnd, ListMusic, Maximize, MicVocal,
-  Minimize, Minimize2, MonitorSpeaker, MoreHorizontal, Pause, Play, Plus, Radio, Search, SkipBack, SkipForward,
-  Smartphone, Trash2, Tv, UserRound, WifiOff, X,
+  AudioLines, ChevronRight, Clock, Disc3, Download, GripVertical, Heart, Laptop, ListEnd, ListMusic, Maximize, MicVocal,
+  Minimize, Minimize2, MonitorSpeaker, Moon, MoreHorizontal, Music, Pause, Play, Plus, Radio, Search, Shuffle, SkipBack, SkipForward,
+  Smartphone, Sparkles, Star, ThumbsDown, Trash2, Tv, UserRound, WifiOff, X,
 } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { CSSProperties } from "react";
@@ -12,13 +12,17 @@ import { useMenuFocus } from "../hooks/useMenuFocus";
 import type { PlaybackController } from "../hooks/usePlayback";
 import { deviceName, hasRemoteControl } from "../lib/connectFollow";
 import { externalProviderLabel } from "../lib/externalSource";
+import type { LyricsTextSize, LyricsWordHighlightStyle } from "../lib/settings";
 import type {
   ArtistSummary, AutoplayStatus, ConnectCommand, ConnectPeer, ConnectSnapshot, ContextPanelMode, LyricsResult, PlaylistSummary, SongSummary,
 } from "../types";
 import { LikeGlyph } from "./Catalog";
+import { FullLyrics, prefersReducedMotion } from "./FullLyrics";
 import { MediaArtwork } from "./MediaArtwork";
 import { PlaybackProgress } from "./RangeSlider";
 import { TrackSlide } from "./TrackSlide";
+import { ArtistLinks } from "./ArtistLinks";
+import { resolveArtistCredits } from "../lib/artistCredits";
 
 type ContextPanelProps = {
   mode: ContextPanelMode;
@@ -32,6 +36,7 @@ type ContextPanelProps = {
   onOpenArtist: (id: string) => void;
   onToggleFollow: () => void;
   onToggleLike: () => void;
+  onOpenQuality?: () => void;
   onOpenQueue: () => void;
   connect: ConnectSnapshot;
   groupId?: string;
@@ -56,14 +61,31 @@ type ContextPanelProps = {
 export function DesktopContextPanel(props: ContextPanelProps) {
   const title = props.mode === "nowPlaying" ? "Now Playing" : props.mode === "queue" ? "Queue" : "Devices";
   const heading = props.mode === "nowPlaying" && props.playback.current ? props.playback.contextLabel : props.mode === "connect" ? "Connect to a device" : title;
+  const [moreOpen, setMoreOpen] = useState(false);
   return (
-    <aside className="context-panel" aria-label={title} key={props.mode}>
+    <aside className="context-panel" aria-label={title}>
       <button aria-label="Resize context panel" aria-orientation="vertical" aria-valuemax={460} aria-valuemin={280} aria-valuenow={Math.round(props.width)} className="context-panel__resizer" onKeyDown={props.onResizeKey} onPointerDown={props.onResize} role="separator" type="button" />
       <header>
         <h2>{heading}</h2>
-        <button aria-label={`Close ${title}`} onClick={props.onClose} title="Close" type="button"><X size={18} /></button>
+        <span className="context-panel__actions">
+          {/* Spotify's queue has no footer button. Saving it as a playlist is
+              one more option, so it lives behind More like the rest. */}
+          {props.mode === "queue" && (
+            <button aria-expanded={moreOpen} aria-haspopup="menu" aria-label="More options for the queue" onClick={() => setMoreOpen((open) => !open)} title="More options" type="button"><MoreHorizontal size={18} /></button>
+          )}
+          <button aria-label={`Close ${title}`} onClick={props.onClose} title="Close" type="button"><X size={18} /></button>
+        </span>
       </header>
-      <div className="context-panel__body">
+      {moreOpen && props.mode === "queue" && <>
+        <button aria-label="Close menu" className="context-menu-scrim" onClick={() => setMoreOpen(false)} type="button" />
+        <div className="context-menu context-panel__menu" role="menu">
+          {props.playback.canReshuffleUpcoming && (
+            <button onClick={() => { setMoreOpen(false); props.playback.reshuffleUpcoming(); }} role="menuitem" type="button"><Shuffle size={16} />Reshuffle upcoming</button>
+          )}
+          <button onClick={() => { setMoreOpen(false); props.onSaveQueue(); }} role="menuitem" type="button"><ListMusic size={16} />Save queue as playlist</button>
+        </div>
+      </>}
+      <div className="context-panel__body" key={props.mode}>
       {props.mode === "nowPlaying" && (
         <NowPlayingPanel
           artist={props.artist}
@@ -72,12 +94,13 @@ export function DesktopContextPanel(props: ContextPanelProps) {
           onOpenAlbum={props.onOpenAlbum}
           onOpenArtist={props.onOpenArtist}
           onOpenQueue={props.onOpenQueue}
+          onOpenQuality={props.onOpenQuality}
           onToggleFollow={props.onToggleFollow}
           onToggleLike={props.onToggleLike}
           playback={props.playback}
         />
       )}
-      {props.mode === "queue" && <QueuePanel autoplay={props.autoplay} onSaveQueue={props.onSaveQueue} playback={props.playback} recentlyPlayed={props.recentlyPlayed} />}
+      {props.mode === "queue" && <QueuePanel autoplay={props.autoplay} playback={props.playback} recentlyPlayed={props.recentlyPlayed} />}
       {props.mode === "connect" && (
         <ConnectPanel
           canHandoff={Boolean(props.playback.current)}
@@ -98,12 +121,13 @@ export function DesktopContextPanel(props: ContextPanelProps) {
   );
 }
 
-function NowPlayingPanel({ artist, artistFollowed, liked, onOpenAlbum, onOpenArtist, onOpenQueue, onToggleFollow, onToggleLike, playback }: {
+function NowPlayingPanel({ artist, artistFollowed, liked, onOpenAlbum, onOpenArtist, onOpenQuality, onOpenQueue, onToggleFollow, onToggleLike, playback }: {
   artist?: ArtistSummary;
   artistFollowed: boolean;
   liked: boolean;
   onOpenAlbum: (id: string) => void;
   onOpenArtist: (id: string) => void;
+  onOpenQuality?: () => void;
   onOpenQueue: () => void;
   onToggleFollow: () => void;
   onToggleLike: () => void;
@@ -120,7 +144,15 @@ function NowPlayingPanel({ artist, artistFollowed, liked, onOpenAlbum, onOpenArt
       <div className="now-panel__copy">
         <span>
           {current.albumId ? <button className="now-panel__title" onClick={() => onOpenAlbum(current.albumId!)} type="button">{current.title}</button> : <h3 className="now-panel__title">{current.title}</h3>}
-          {current.artistId ? <button className="now-panel__artist" onClick={() => onOpenArtist(current.artistId!)} type="button">{current.artist}</button> : <p className="now-panel__artist">{current.artist}</p>}
+          <ArtistLinks
+            artist={current.artist}
+            artistId={current.artistId}
+            artists={current.artists}
+            className="now-panel__artists"
+            displayArtist={current.displayArtist}
+            linkClassName="now-panel__artist"
+            onOpenArtist={onOpenArtist}
+          />
         </span>
         <button aria-label={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} className={liked ? "now-panel__like now-panel__like--active" : "now-panel__like"} onClick={onToggleLike} title={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} type="button"><LikeGlyph liked={liked} size={20} /></button>
       </div>
@@ -138,8 +170,20 @@ function NowPlayingPanel({ artist, artistFollowed, liked, onOpenAlbum, onOpenArt
       <article className="now-panel__card">
         <div className="now-panel__card-heading"><p className="now-panel__card-label">Credits</p></div>
         <dl className="now-panel__credits">
-          <dt>{current.artist}</dt><dd>Main artist</dd>
-          <dt>{quality}{source ? ` · ${source}` : ""}</dt><dd>Audio</dd>
+          {(() => {
+            const credits = resolveArtistCredits(current);
+            return credits.length > 1 ? (
+              credits.map((c) => (
+                <Fragment key={c.id ?? c.name}>
+                  <dt>{c.id ? <button className="plain-link" onClick={() => onOpenArtist(c.id!)} type="button">{c.name}</button> : c.name}</dt>
+                  <dd>Artist</dd>
+                </Fragment>
+              ))
+            ) : (
+              <><dt>{current.artist}</dt><dd>Main artist</dd></>
+            );
+          })()}
+          <dt>{onOpenQuality ? <button className="now-panel__quality-btn" onClick={onOpenQuality} type="button">{quality}{source ? ` · ${source}` : ""}</button> : <>{quality}{source ? ` · ${source}` : ""}</>}</dt><dd>Audio</dd>
         </dl>
       </article>
       {next && (
@@ -155,7 +199,7 @@ function NowPlayingPanel({ artist, artistFollowed, liked, onOpenAlbum, onOpenArt
   );
 }
 
-function QueuePanel({ autoplay, onSaveQueue, playback, recentlyPlayed }: { autoplay?: AutoplayStatus; onSaveQueue: () => void; playback: PlaybackController; recentlyPlayed: SongSummary[] }) {
+function QueuePanel({ autoplay, playback, recentlyPlayed }: { autoplay?: AutoplayStatus; playback: PlaybackController; recentlyPlayed: SongSummary[] }) {
   const [tab, setTab] = useState<"queue" | "recent">("queue");
   return (
     <>
@@ -163,7 +207,7 @@ function QueuePanel({ autoplay, onSaveQueue, playback, recentlyPlayed }: { autop
         <button aria-selected={tab === "queue"} className={tab === "queue" ? "panel-tab panel-tab--active" : "panel-tab"} onClick={() => setTab("queue")} role="tab" type="button">Queue</button>
         <button aria-selected={tab === "recent"} className={tab === "recent" ? "panel-tab panel-tab--active" : "panel-tab"} onClick={() => setTab("recent")} role="tab" type="button">Recently played</button>
       </div>
-      {tab === "queue" ? <QueueList autoplay={autoplay} onSaveQueue={onSaveQueue} playback={playback} /> : <RecentlyPlayedList playback={playback} songs={recentlyPlayed} />}
+      {tab === "queue" ? <QueueList autoplay={autoplay} playback={playback} /> : <RecentlyPlayedList playback={playback} songs={recentlyPlayed} />}
     </>
   );
 }
@@ -217,7 +261,7 @@ function queueKeys(songs: SongSummary[]) {
   });
 }
 
-function QueueList({ autoplay, onSaveQueue, playback }: { autoplay?: AutoplayStatus; onSaveQueue: () => void; playback: PlaybackController }) {
+function QueueList({ autoplay, playback }: { autoplay?: AutoplayStatus; playback: PlaybackController }) {
   const listRef = useRef<HTMLDivElement>(null);
   const drag = useRef<QueueDrag | undefined>(undefined);
   const settling = useRef(false);
@@ -268,7 +312,10 @@ function QueueList({ autoplay, onSaveQueue, playback }: { autoplay?: AutoplaySta
     const offset = state.pointerY - state.startY + (state.scroller?.scrollTop ?? 0) - state.startScroll;
     const first = state.rows[0].mid;
     const last = state.rows[state.rows.length - 1].mid;
-    const centre = Math.min(Math.max(self.mid + offset, first), last);
+    // One pixel of travel past the outer rows. The comparisons below are
+    // strict, so a centre held exactly on the first or last row's midpoint
+    // could never take Play Next or the last slot.
+    const centre = Math.min(Math.max(self.mid + offset, first - 1), last + 1);
     let to = state.from;
     for (const row of state.rows) {
       if (row.index > state.from && centre > row.mid) to = Math.max(to, row.index);
@@ -372,13 +419,25 @@ function QueueList({ autoplay, onSaveQueue, playback }: { autoplay?: AutoplaySta
 
   return (
     <div className="queue-list" ref={listRef}>
-      {remote && <p className="queue-remote-note">{remote.controls ? `The queue on ${remote.name}` : `Update Splynt on ${remote.name} to change its queue from here`}</p>}
+      {/* The green strip under the player already names the device. This
+          note is only for one too old to take queue changes. */}
+      {remote && !remote.controls && <p className="queue-remote-note">Update Splynt on {remote.name} to change its queue from here</p>}
       {!remote && playback.undoQueueLabel && <div className="queue-undo" role="status"><span>{playback.undoQueueLabel}</span><button onClick={playback.undoQueueMutation} type="button">Undo</button></div>}
       {playback.queue.map((song, index) => index < playback.index ? null : (
         <Fragment key={keys[index]}>
           {index === playback.index && <p className="queue-section-label">Now playing</p>}
           {index === manualStart && playback.manualQueueCount > 0 && <div className="queue-section-label"><span>Next in queue</span>{!remote && <button onClick={playback.clearManualQueue} type="button">Clear queue</button>}</div>}
-          {index === contextStart && index > playback.index && <div className="queue-section-label"><span>Next from: {playback.contextLabel}</span>{!remote && <button onClick={playback.clearUpcoming} type="button">Clear</button>}</div>}
+          {index === contextStart && index > playback.index && (
+            <div className="queue-section-label">
+              <span>Next from: {playback.contextLabel}</span>
+              <span className="queue-section-actions">
+                {!remote && playback.canReshuffleUpcoming && (
+                  <button onClick={playback.reshuffleUpcoming} title="Reshuffle upcoming context songs" type="button">Reshuffle</button>
+                )}
+                {!remote && <button onClick={playback.clearUpcoming} type="button">Clear</button>}
+              </span>
+            </div>
+          )}
         <div
           className={index === playback.index ? "queue-row queue-row--active" : "queue-row"}
           data-queue-row={index}
@@ -410,15 +469,8 @@ function QueueList({ autoplay, onSaveQueue, playback }: { autoplay?: AutoplaySta
         </Fragment>
       ))}
       {!remote && playback.index === playback.queue.length - 1 && <AutoplayNote status={autoplay} />}
-      <div className="queue-list__footer"><button className="pill-button" onClick={onSaveQueue} type="button">Save queue as playlist</button></div>
     </div>
   );
-}
-
-function activeLyricIndex(lyrics: LyricsResult, position: number) {
-  return lyrics.synced
-    ? lyrics.lines.reduce((active, line, index) => line.start <= position + 0.12 ? index : active, 0)
-    : -1;
 }
 
 
@@ -485,32 +537,40 @@ function ConnectPanel({ canHandoff, groupId, localPlaying, onMoveHere, onMoveToD
           <MonitorSpeaker size={18} /><span><strong>{groupId ? "End group session" : `Play on all ${snapshot.peers.length + 1} devices`}</strong><small>{groupId ? "This computer is keeping the group in sync." : "Start a synchronized session with the players below."}</small></span>
         </button>
       )}
-      {snapshot.peers.length ? snapshot.peers.map((peer) => (
+      {snapshot.peers.length ? snapshot.peers.map((peer) => {
+        const role = roleBadge(peer, remoteDeviceId, groupId);
+        return (
         <section className={peer.id === remoteDeviceId ? "connect-device connect-device--active" : "connect-device"} key={peer.id}>
           <div className="connect-device__identity">
             <DeviceIcon platform={peer.platform} />
             <span>
               <strong>{deviceName(peer)}</strong>
-              <small>{peer.platform}{peer.playback.title ? ` · ${peer.playback.title}` : " · Not playing"}</small>
+              {/* The track has its own row below, so this line says only
+                  what the device is. It used to repeat the title. */}
+              <small>
+                {peer.platform}
+                {role ? <> · <em className="connect-device__role">{role}</em></> : null}
+                {peer.playback.trackID ? null : " · Not playing"}
+              </small>
             </span>
-            {roleBadge(peer, remoteDeviceId, groupId) && (
-              <em className="connect-device__role">{roleBadge(peer, remoteDeviceId, groupId)}</em>
-            )}
           </div>
           {peer.playback.trackID && (
-            <><div className="connect-device__track">
-              <MediaArtwork alt="" className="queue-row__art" coverArt={peer.playback.coverArtID} />
-              <span><strong>{peer.playback.title}</strong><small>{peer.playback.artist}</small></span>
-            </div><PlaybackProgress className="connect-device__progress" duration={peer.playback.duration} isPlaying={peer.playback.isPlaying} onSeek={(value) => onSend(peer.id, { name: "seek", value })} position={peer.playback.position} /></>
+            <div className="connect-device__now">
+              <div className="connect-device__track">
+                <MediaArtwork alt="" className="connect-device__art" coverArt={peer.playback.coverArtID} />
+                <span className="connect-device__meta"><strong>{peer.playback.title}</strong><small>{peer.playback.artist}</small></span>
+                <div className="connect-device__controls">
+                  <button aria-label={`Previous on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: "previous" })} type="button"><SkipBack fill="currentColor" size={14} /></button>
+                  <button aria-label={`${peer.playback.isPlaying ? "Pause" : "Resume"} on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: peer.playback.isPlaying ? "pause" : "play" })} type="button">{peer.playback.isPlaying ? <Pause fill="currentColor" size={15} /> : <Play fill="currentColor" size={15} />}</button>
+                  <button aria-label={`Next on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: "next" })} type="button"><SkipForward fill="currentColor" size={14} /></button>
+                </div>
+              </div>
+              <PlaybackProgress className="connect-device__progress" duration={peer.playback.duration} isPlaying={peer.playback.isPlaying} onSeek={(value) => onSend(peer.id, { name: "seek", value })} position={peer.playback.position} />
+            </div>
           )}
           {peer.id === remoteDeviceId && !hasRemoteControl(peer.playback) && (
             <p className="connect-device__note">Shuffle, repeat, volume and the queue need a Splynt update on {deviceName(peer)}.</p>
           )}
-          <div className="connect-device__controls">
-            <button aria-label={`Previous on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: "previous" })} type="button"><SkipBack fill="currentColor" size={16} /></button>
-            <button aria-label={`${peer.playback.isPlaying ? "Pause" : "Resume"} on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: peer.playback.isPlaying ? "pause" : "play" })} type="button">{peer.playback.isPlaying ? <Pause fill="currentColor" size={17} /> : <Play fill="currentColor" size={17} />}</button>
-            <button aria-label={`Next on ${deviceName(peer)}`} onClick={() => onSend(peer.id, { name: "next" })} type="button"><SkipForward fill="currentColor" size={16} /></button>
-          </div>
           {/* One primary per row, and while this computer is driving a device
               the primary is the way home. "Play here" and "Play on <device>"
               used to sit side by side at equal weight, with "here" meaning a
@@ -526,7 +586,8 @@ function ConnectPanel({ canHandoff, groupId, localPlaying, onMoveHere, onMoveToD
             )}
           </div>
         </section>
-      )) : <PanelEmpty icon={MonitorSpeaker} text="No other Splynt players found on this network." />}
+        );
+      }) : <PanelEmpty icon={MonitorSpeaker} text="No other Splynt players found on this network." />}
     </div>
   );
 }
@@ -575,16 +636,20 @@ export function vividColor(rgb?: string) {
   return `hsl(${hue.toFixed(0)} ${(vividSaturation * 100).toFixed(0)}% ${(vividLightness * 100).toFixed(0)}%)`;
 }
 
-export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyricsTextSize, onClose, onOpenAlbum, onOpenArtist, onOpenPanel, onSurface, onToggleLike, onToggleWindowFullscreen, playback, surface, windowFullscreen }: {
+export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyricsTextSize, lyricsWordHighlight, lyricsWordHighlightStyle, onClose, onOpenAlbum, onOpenArtist, onOpenPanel, onOpenQuality, onOpenSleepTimer, onSurface, onToggleLike, onToggleWindowFullscreen, playback, surface, windowFullscreen }: {
   liked: boolean;
   lyrics: LyricsResult;
   lyricsAutoScroll: boolean;
   lyricsLoading: boolean;
-  lyricsTextSize: "small" | "standard" | "large";
+  lyricsTextSize: LyricsTextSize;
+  lyricsWordHighlight: boolean;
+  lyricsWordHighlightStyle: LyricsWordHighlightStyle;
   onClose: () => void;
   onOpenAlbum: (id: string) => void;
   onOpenArtist: (id: string) => void;
   onOpenPanel: (mode: ContextPanelMode) => void;
+  onOpenQuality?: () => void;
+  onOpenSleepTimer?: (anchor: { x: number; y: number }) => void;
   onSurface: (surface: FullPlayerSurface) => void;
   onToggleLike: () => void;
   onToggleWindowFullscreen: () => void;
@@ -642,6 +707,8 @@ export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyr
               <button onClick={() => { onToggleLike(); setMenuOpen(false); }} role="menuitem" type="button"><Heart fill={liked ? "currentColor" : "none"} size={16} />{liked ? "Remove from Liked Songs" : "Save to Liked Songs"}</button>
               <button onClick={() => showPanel("queue")} role="menuitem" type="button"><ListMusic size={16} />Open queue</button>
               <button onClick={() => showPanel("connect")} role="menuitem" type="button"><MonitorSpeaker size={16} />Connect to a device</button>
+              {onOpenQuality && <button onClick={() => { setMenuOpen(false); onOpenQuality(); }} role="menuitem" type="button"><AudioLines size={16} />Audio quality</button>}
+              {onOpenSleepTimer && <button onClick={(e) => { const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenuOpen(false); onOpenSleepTimer({ x: rect.right, y: rect.bottom }); }} role="menuitem" type="button"><Moon size={16} />Sleep timer</button>}
             </div>}
           </div>
           <button aria-label={windowFullscreen ? "Exit full screen" : "Enter full screen"} aria-pressed={windowFullscreen} className="full-player__header-action" onClick={onToggleWindowFullscreen} title={windowFullscreen ? "Exit full screen" : "Enter full screen"} type="button">{windowFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}</button>
@@ -657,7 +724,7 @@ export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyr
                 <MediaArtwork alt={`${current.title} cover`} className="full-player__art" coverArt={current.coverArt} />
               </section>
               <section aria-label="Lyrics" className="full-player__lyrics-surface" inert={surface !== "lyrics"}>
-                {lyricsLoading ? <p className="full-player__lyrics-empty">Loading lyrics…</p> : lyrics.lines.length ? <FullLyrics active={surface === "lyrics"} autoScroll={lyricsAutoScroll} lyrics={lyrics} playback={playback} textSize={lyricsTextSize} /> : <p className="full-player__lyrics-empty">Looks like we don't have the lyrics for this song.</p>}
+                {lyricsLoading ? <p className="full-player__lyrics-empty">Loading lyrics…</p> : lyrics.lines.length ? <FullLyrics active={surface === "lyrics"} autoScroll={lyricsAutoScroll} lyrics={lyrics} playback={playback} textSize={lyricsTextSize} wordHighlight={lyricsWordHighlight} wordHighlightStyle={lyricsWordHighlightStyle} /> : <p className="full-player__lyrics-empty">Looks like we don't have the lyrics for this song.</p>}
               </section>
             </div>
           </div>
@@ -674,9 +741,21 @@ export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyr
           <article className="full-player__detail-card">
             <h2>Credits</h2>
             <dl>
-              <dt>{current.artist}</dt><dd>Main artist</dd>
+              {(() => {
+                const credits = resolveArtistCredits(current);
+                return credits.length > 1 ? (
+                  credits.map((c) => (
+                    <Fragment key={c.id ?? c.name}>
+                      <dt>{c.id ? <button className="plain-link" onClick={() => { onClose(); onOpenArtist(c.id!); }} type="button">{c.name}</button> : c.name}</dt>
+                      <dd>Artist</dd>
+                    </Fragment>
+                  ))
+                ) : (
+                  <><dt>{current.artist}</dt><dd>Main artist</dd></>
+                );
+              })()}
               {current.album && <><dt>{current.album}</dt><dd>{current.albumId ? <button onClick={openAlbum} type="button">Album</button> : "Album"}{current.year ? ` • ${current.year}` : ""}</dd></>}
-              <dt>{quality}</dt><dd>Audio</dd>
+              <dt>{onOpenQuality ? <button className="full-player__quality-btn" onClick={onOpenQuality} type="button">{quality}</button> : quality}</dt><dd>Audio</dd>
             </dl>
           </article>
         </section>
@@ -685,54 +764,41 @@ export function FullPlayer({ liked, lyrics, lyricsAutoScroll, lyricsLoading, lyr
   );
 }
 
-/// `active` is false while the pane is parked off to the side of the artwork.
-/// The lines stay mounted so the split can animate both ways, but following
-/// playback in a pane nobody can see is just a smooth-scroll running forever.
-function FullLyrics({ active, autoScroll, lyrics, playback, textSize }: { active: boolean; autoScroll: boolean; lyrics: LyricsResult; playback: PlaybackController; textSize: "small" | "standard" | "large" }) {
-  const activeIndex = activeLyricIndex(lyrics, playback.position);
-  const activeRef = useRef<HTMLButtonElement>(null);
-  const columnRef = useRef<HTMLDivElement>(null);
-  const positioned = useRef(false);
-  useEffect(() => {
-    if (!active) { positioned.current = false; return; }
-    if (!autoScroll || !lyrics.synced) return;
-    const column = columnRef.current;
-    const line = activeRef.current;
-    if (!column || !line || typeof column.scrollTo !== "function") return;
-    // Scroll only the lyric column; scrollIntoView would also drag the whole
-    // view down to the line. The first move is instant so opening lyrics lands
-    // on the current line, then playback glides it.
-    const top = line.offsetTop - column.clientHeight / 2 + line.offsetHeight / 2;
-    column.scrollTo({ top, behavior: positioned.current && !prefersReducedMotion() ? "smooth" : "auto" });
-    positioned.current = true;
-  }, [active, activeIndex, autoScroll, lyrics.synced]);
-  return (
-    <div className={`full-lyrics full-lyrics--${textSize}`} ref={columnRef}>
-      {lyrics.lines.map((line, index) => lyrics.synced ? (
-        <button
-          aria-current={index === activeIndex ? "true" : undefined}
-          className={index === activeIndex ? "full-lyrics__line full-lyrics__line--active" : index < activeIndex ? "full-lyrics__line full-lyrics__line--past" : "full-lyrics__line"}
-          key={`${line.start}-${index}`}
-          onClick={() => playback.seek(line.start)}
-          ref={index === activeIndex ? activeRef : undefined}
-          type="button"
-        >{line.value || "♪"}</button>
-      ) : <p className="full-lyrics__line full-lyrics__line--plain" key={`${line.start}-${index}`}>{line.value || "♪"}</p>)}
-    </div>
-  );
-}
-
-function prefersReducedMotion() {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 export type TrackMenuState = { song: SongSummary; index: number; x: number; y: number };
 
-export function TrackContextMenu({ downloaded, liked, menu, onAddToPlaylist, onClose, onCreatePlaylist, onDownload, onEnqueue, onOpenAlbum, onOpenArtist, onPlayNext, onRadio, onRemoveDownload, onRemoveFromPlaylist, onToggleLike, playlists, targetCount }: {
+export function TrackContextMenu({
+  disliked,
+  downloaded,
+  liked,
+  menu,
+  onAddToPlaylist,
+  onAudioMuse,
+  onClose,
+  onCreatePlaylist,
+  onDownload,
+  onEnqueue,
+  onOpenAlbum,
+  onOpenArtist,
+  onOpenArtistId,
+  onOpenQuality,
+  onSleepTimer,
+  onPlayNext,
+  onRadio,
+  onRemoveDownload,
+  onRemoveFromPlaylist,
+  onSetRating,
+  onToggleDislike,
+  onToggleLike,
+  playlists,
+  rating,
+  targetCount,
+}: {
+  disliked?: boolean;
   downloaded: boolean;
   liked: boolean;
   menu: TrackMenuState;
   onAddToPlaylist: (playlist: PlaylistSummary) => void;
+  onAudioMuse?: () => void;
   onClose: () => void;
   onCreatePlaylist: () => void;
   playlists: PlaylistSummary[];
@@ -740,18 +806,26 @@ export function TrackContextMenu({ downloaded, liked, menu, onAddToPlaylist, onC
   onEnqueue: () => void;
   onOpenAlbum?: () => void;
   onOpenArtist?: () => void;
+  onOpenArtistId?: (id: string) => void;
+  onOpenQuality?: () => void;
+  onSleepTimer?: () => void;
   onPlayNext: () => void;
   onRadio: () => void;
   onRemoveDownload: () => void;
   onRemoveFromPlaylist?: () => void;
+  onSetRating?: (rating: number) => void;
+  onToggleDislike?: () => void;
   onToggleLike: () => void;
+  rating?: number;
   targetCount: number;
 }) {
   const menuRef = useMenuFocus(onClose);
   const style = useAnchoredMenu(menuRef, menu.x, menu.y);
   const [flyoutOpen, setFlyoutOpen] = useState(false);
+  const [hoverRating, setHoverRating] = useState(0);
   const stop = (action: () => void) => (event: ReactMouseEvent) => { event.stopPropagation(); action(); onClose(); };
   const many = targetCount > 1;
+  const currentRating = rating ?? 0;
   return (
     <div aria-label={many ? `${targetCount} songs` : menu.song.title} className="context-menu" ref={menuRef} role="menu" style={style}>
       <div className="context-menu__submenu" onMouseEnter={() => setFlyoutOpen(true)} onMouseLeave={() => setFlyoutOpen(false)}>
@@ -759,13 +833,66 @@ export function TrackContextMenu({ downloaded, liked, menu, onAddToPlaylist, onC
         {flyoutOpen && <PlaylistFlyout onClose={() => setFlyoutOpen(false)} onCreate={() => { onCreatePlaylist(); onClose(); }} onPick={(playlist) => { onAddToPlaylist(playlist); onClose(); }} playlists={playlists} />}
       </div>
       <button onClick={stop(onToggleLike)} role="menuitem" type="button"><span className={liked ? "context-menu__like context-menu__like--active" : "context-menu__like"}><LikeGlyph liked={liked} /></span>{liked ? "Remove from your Liked Songs" : "Save to your Liked Songs"}</button>
+      {onToggleDislike && (
+        <button onClick={stop(onToggleDislike)} role="menuitem" type="button">
+          <ThumbsDown size={16} className={disliked ? "context-menu__dislike--active" : undefined} />
+          {disliked ? "Remove dislike" : "Don't recommend this song"}
+        </button>
+      )}
+      {onSetRating && (
+        <div className="context-menu__rating" role="group" aria-label={currentRating > 0 ? `Rating: ${currentRating} of 5 stars` : "Rating: Unrated"}>
+          <span className="context-menu__rating-label">
+            <Star size={16} className={currentRating > 0 ? "context-menu__star-icon--active" : undefined} />
+            {currentRating > 0 ? `Rating: ${currentRating}/5` : "Rate song"}
+          </span>
+          <div className="context-menu__stars" role="toolbar" aria-label="Star rating">
+            {[1, 2, 3, 4, 5].map((star) => {
+              const active = star <= (hoverRating || currentRating);
+              return (
+                <button
+                  key={star}
+                  aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
+                  aria-pressed={currentRating === star}
+                  className={`context-menu__star-btn ${active ? "context-menu__star-btn--active" : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSetRating(currentRating === star ? 0 : star);
+                    onClose();
+                  }}
+                  onMouseEnter={() => setHoverRating(star)}
+                  onMouseLeave={() => setHoverRating(0)}
+                  role="menuitem"
+                  type="button"
+                >
+                  <Star size={16} strokeWidth={active ? 2 : 1.5} fill={active ? "currentColor" : "none"} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <button onClick={stop(onEnqueue)} role="menuitem" type="button"><ListMusic size={16} />Add to queue</button>
       <button onClick={stop(onPlayNext)} role="menuitem" type="button"><ListEnd size={16} />Play next</button>
       <span className="context-menu__separator" />
       {!many && <button onClick={stop(onRadio)} role="menuitem" type="button"><Radio size={16} />Go to song radio</button>}
-      {!many && onOpenArtist && <button onClick={stop(onOpenArtist)} role="menuitem" type="button"><UserRound size={16} />Go to artist</button>}
+      {!many && onAudioMuse && <button onClick={stop(onAudioMuse)} role="menuitem" type="button"><Sparkles size={16} />Create with AudioMuse</button>}
+      {!many && (() => {
+        const songCredits = resolveArtistCredits(menu.song).filter((c) => c.id);
+        if (songCredits.length > 1 && onOpenArtistId) {
+          return songCredits.map((c) => (
+            <button key={c.id} onClick={stop(() => onOpenArtistId(c.id!))} role="menuitem" type="button">
+              <UserRound size={16} />Go to {c.name}
+            </button>
+          ));
+        }
+        return onOpenArtist ? (
+          <button onClick={stop(onOpenArtist)} role="menuitem" type="button"><UserRound size={16} />Go to artist</button>
+        ) : null;
+      })()}
       {!many && onOpenAlbum && <button onClick={stop(onOpenAlbum)} role="menuitem" type="button"><Disc3 size={16} />Go to album</button>}
       <button onClick={stop(downloaded ? onRemoveDownload : onDownload)} role="menuitem" type="button">{downloaded ? <Trash2 size={16} /> : <Download size={16} />}{downloaded ? "Remove download" : "Download"}</button>
+      {!many && onOpenQuality && <button onClick={stop(onOpenQuality)} role="menuitem" type="button"><AudioLines size={16} />Audio quality</button>}
+      {!many && onSleepTimer && <button onClick={stop(onSleepTimer)} role="menuitem" type="button"><Moon size={16} />Sleep timer</button>}
       {onRemoveFromPlaylist && <><span className="context-menu__separator" /><button onClick={stop(onRemoveFromPlaylist)} role="menuitem" type="button"><Trash2 size={16} />Remove from this playlist</button></>}
     </div>
   );
@@ -796,5 +923,94 @@ function PlaylistFlyout({ onClose, onCreate, onPick, playlists }: { onClose: () 
         {!matches.length && <p className="context-menu__empty">{playlists.length ? "No playlist matches that name." : "You have no playlists yet."}</p>}
       </div>
     </div>
+  );
+}
+
+export function SleepTimerMenu({
+  anchor,
+  isRunning,
+  onClose,
+  onSelect,
+}: {
+  anchor: { x: number; y: number };
+  isRunning: boolean;
+  onClose: () => void;
+  onSelect: (target: number | "endOfTrack" | undefined) => void;
+}) {
+  const menuRef = useMenuFocus(onClose);
+  const style = useAnchoredMenu(menuRef, anchor.x, anchor.y);
+  return (
+    <>
+      <button aria-label="Close sleep timer menu" className="context-menu-scrim" onClick={onClose} type="button" />
+      <div
+        aria-label="Sleep timer"
+        className="context-menu"
+        ref={menuRef}
+        role="menu"
+        style={style}
+      >
+        <button
+          onClick={() => { onSelect(5); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Clock size={16} />
+          5 minutes
+        </button>
+        <button
+          onClick={() => { onSelect(15); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Clock size={16} />
+          15 minutes
+        </button>
+        <button
+          onClick={() => { onSelect(30); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Clock size={16} />
+          30 minutes
+        </button>
+        <button
+          onClick={() => { onSelect(45); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Clock size={16} />
+          45 minutes
+        </button>
+        <button
+          onClick={() => { onSelect(60); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Clock size={16} />
+          1 hour
+        </button>
+        <button
+          onClick={() => { onSelect("endOfTrack"); onClose(); }}
+          role="menuitem"
+          type="button"
+        >
+          <Music size={16} />
+          End of track
+        </button>
+        {isRunning && (
+          <>
+            <span className="context-menu__separator" />
+            <button
+              onClick={() => { onSelect(undefined); onClose(); }}
+              role="menuitem"
+              type="button"
+            >
+              <Moon size={16} />
+              Turn off timer
+            </button>
+          </>
+        )}
+      </div>
+    </>
   );
 }

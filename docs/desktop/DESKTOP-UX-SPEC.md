@@ -26,10 +26,10 @@ Music is the complete content scope. Podcasts, audiobooks, advertisements, Spoti
 
 The app window has four persistent regions:
 
-1. **Library rail** — left, 280 px default, user-resizable from 72–420 px.
-2. **Workspace** — center, minimum useful width 520 px, owns page scrolling.
-3. **Context panel** — right, 340 px default, user-resizable from 280–460 px and dismissible.
-4. **Player bar** — bottom, 72 px fixed height, spans the complete window.
+1. **Library rail**, left, 280 px default, user-resizable from 72 to 420 px, runs the full window height below the top bar.
+2. **Workspace**, center, minimum useful width 480 px, owns page scrolling. Content scrolls underneath the floating player bar with bottom padding so all content clears the bar.
+3. **Context panel**, right, 340 px default, user-resizable from 280 to 460 px, dismissible, docked as its own column at every window width, runs the full window height below the top bar.
+4. **Player bar**, floating rounded bar at the bottom of the middle column only, 72 px height, inset from the middle column edges, with a blurred translucent dark backdrop.
 
 The title bar is integrated into the shell, and on Windows it *is* the title bar. macOS keeps the system window with overlay traffic lights and their safe leading inset. Windows runs undecorated and draws minimize, maximize, and close at the trailing edge of the top bar, because a system title bar plus a menu strip plus the app's own bar is three rows of chrome no music player ships. Linux keeps its window manager's decorations.
 
@@ -37,10 +37,10 @@ The top bar is a drag region on every platform. So is the library rail's own bac
 
 ### Window breakpoints
 
-- **≥ 1280 px:** expanded library, workspace, and context panel may coexist.
-- **960–1279 px:** context panel closes automatically but can open as an overlay.
-- **720–959 px:** library defaults to compact 72 px mode; text labels move to tooltips.
-- **< 720 px:** unsupported as a primary layout. Enforce a 680 × 560 minimum window, preserving player controls and current-track identity.
+- **1280 px and wider:** expanded library, workspace, and docked context panel coexist.
+- **960 to 1279 px:** context panel remains a docked column. When the window is too narrow for both side panels plus 480 px of workspace, the library rail automatically collapses to its compact 72 px icon column, returning to the listener's chosen width when the window widens.
+- **720 to 959 px:** library defaults to compact 72 px mode. Opening the context panel stays docked and narrows the workspace.
+- **Under 720 px:** unsupported as a primary layout. Enforce a 680 by 560 minimum window, preserving player controls and current-track identity.
 
 No page may maintain a separate bottom player. The persistent player belongs to the shell and survives every route.
 
@@ -54,7 +54,7 @@ The library section contains:
 - Liked Songs;
 - pinned playlists, albums, and artists;
 - one scrollable column holding playlists, artists and albums together, pinned rows first;
-- filter chips that narrow that column to Playlists, Artists or Albums, each of which clears by pressing it again or by the clear control beside them;
+- filter chips that narrow that column to Playlists, Artists or Albums, each of which clears by pressing it again or by the clear control beside them. When a filter is active, a circular clear button appears to the left of the active chip, vertically centered with the chips at the same 32 px height, aligned with the same 16 px left inset as the search button below it and separated by the same 8 px gap as between chips;
 - local library search;
 - compact and expanded display modes;
 - user ordering and pinning when supported locally.
@@ -84,6 +84,18 @@ Home opens with a time-aware greeting and a dense grid of recently used collecti
 7. Genre Mixes.
 
 The first viewport should contain useful content without scrolling. Shelf cards use 168–208 px responsive widths and never stretch artwork. Hover lifts the surface subtly and reveals a green circular play button. The play button starts the collection; clicking elsewhere opens it.
+
+### Shelf scrolling and overflow
+
+Every horizontal shelf displays its title on the left and controls on the right. When the row overflows its visible width, a "Show all" text button and two small round arrow buttons appear:
+
+- Previous and next arrow buttons scroll the row by one visible width minus one card, keeping the last card in view as context.
+- Scrolling animates smoothly, or jumps immediately when `prefers-reduced-motion` is active.
+- Each arrow button is disabled once the row reaches that end.
+- When all cards fit without scrolling, both arrow buttons and the "Show all" action remain hidden.
+- The outer edges fade to transparent with a CSS mask gradient whenever additional cards remain in that direction.
+- Trackpad swipe and Shift plus wheel horizontal scrolling remain active without intercepting vertical page scrolling.
+- "Show all" switches to a full wrapping catalog grid. On Home, this enters an in-page view with a Back control. In Search, it activates the matching section filter chip.
 
 ### The ambient wash
 
@@ -123,15 +135,23 @@ Artist pages contain hero identity, Follow/star state, popular tracks, discograp
 
 ## 8. Persistent player
 
+The player bar floats at the bottom of the middle workspace column rather than spanning the full window. The library rail and right context panel run the full window height beside it. Page content scrolls underneath the bar, and the workspace scroll container maintains bottom padding so the final row scrolls completely clear of the bar.
+
+The bar surface uses rounded corners, a subtle border, and a blurred translucent backdrop matching dark shell surfaces. When the system requests reduced transparency, the bar falls back to an opaque dark background.
+
 The player bar has three balanced zones:
 
 - **left:** 56 px artwork, title, artist, source indicator, like;
 - **center:** shuffle, previous, play/pause, next, repeat, progress slider and timestamps;
-- **right:** lyrics, queue, Splynt Connect devices, mute/volume, context-panel toggle, fullscreen player.
+- **right:** lyrics, queue, Splynt Connect devices, mute and volume, sleep timer indicator when running, context-panel toggle, fullscreen player.
 
-The central transport stays visually centered in the entire window, not merely in the space between the other zones. At narrow widths, secondary controls collapse before title or play/pause.
+The central transport stays visually centered in the middle column. At narrow middle column widths, secondary controls collapse progressively: the volume slider hides first, followed by shuffle, repeat, and audio quality, before title or play and pause.
 
 Clicking the compact artwork toggles the Now Playing context panel. Only the dedicated fullscreen control or platform shortcut expands the player.
+
+### Sleep timer
+
+When a sleep timer runs, a small moon icon appears in the player bar's right-hand controls, tinted with the accent color. Its tooltip and aria-label show the remaining time ("Sleep timer, 12 minutes left" or "Sleep timer, end of track"). Clicking the icon opens the sleep timer menu. The same menu opens from the full player's More options menu, from the right-click menu of the currently playing track in the player bar, and via the Alt+Shift+T keyboard shortcut. Options include 5, 15, 30, 45, and 60 minutes, End of track, and Turn off timer when one is running. Setting or cancelling the timer keeps Settings in sync.
 
 ### Playing on another device
 
@@ -165,13 +185,13 @@ network, which leaves its queue loaded here, paused.
 
 ### Expanded player
 
-The expanded player is content above the existing player bar, not a second player or modal dialog. It fills the window it is already in and leaves the window alone: expanding the artwork is not a request to take over the display. The same 72 px player, transport state, seek position, volume, and utilities remain mounted at the bottom.
+The expanded player is content above the existing player bar, not a second player or modal dialog. It is placed over the middle column (and the right panel area when no panel is open), lining up with the floating player bar so the library rail remains uncovered, visible, and usable. When the context panel is open, the expanded player stays beside it. It leaves the window alone: expanding the artwork is not a request to take over the display. The same 72 px player, transport state, seek position, volume, and utilities remain mounted at the bottom.
 
 Taking the whole display is a separate act with its own control and its own shortcut, and it composes with the expanded player rather than being how the expanded player is reached.
 
 The first viewport is a dominant-color canvas with one centered artwork square, approximately 522 px at a 1440 × 900 window and responsive to the shorter axis. Small top-right controls switch between artwork and lyrics, open Queue or Splynt Connect as overlays, expose current-track actions, and exit fullscreen. Opening a panel never exits the expanded player.
 
-Lyrics sit beside the artwork rather than replacing it. Turning them on moves the artwork off centre and scales it down while the lyrics column arrives from the right; the pair stays centred as a group and the artwork keeps its layout size throughout, so nothing below it shifts. Lyrics never duplicate transport controls. Below roughly 1040 px of window width there is no room for the pair, so the artwork fades out and the lyrics take the centre. Scrolling below the canvas reveals artist context, credits, related album information, and playback quality when the connected server exposes those fields.
+Lyrics sit beside the artwork rather than replacing it. Turning them on moves the artwork off centre and scales it down while the lyrics column arrives from the right, keeping the pair centred as a group and the artwork at its layout size throughout so nothing below it shifts. Lyrics never duplicate transport controls. Layout follows the container width rather than the window width, so it fits with or without the docked context panel. As space narrows, the cover scales down while preserving its square shape and a sensible minimum, and the lyrics column takes the remaining width. Below roughly 700 px of container width, where the pair cannot fit without clipping the cover, the artwork fades out and the lyrics take the centre. Scrolling below the canvas reveals artist context, credits, related album information, and playback quality when the connected server exposes those fields.
 
 Playback behavior must preserve the iOS invariants: manual queue before context, duplicate-safe queue entries, hard cuts on manual skips, gapless/crossfade only on natural transitions, stable history, shuffle order preservation, repeat semantics, recovery, scrobbling, and persisted queue position.
 
@@ -192,7 +212,7 @@ Queue begins at the current track, then manual entries, then the remaining playb
 
 Every row after the playhead can be reordered, by dragging it or with the arrow keys on its handle. Up Next is one list, as on iOS, so a hand-queued track can move down among the context tracks and a context track can move up among the hand-queued ones. Where a row lands decides its kind: above the line it counts as added by hand, below it as part of the context, and a row dropped exactly on the line keeps the kind it had. The drag is a pointer gesture, so the row lifts under the pointer and the rows it passes move aside. It is not HTML5 drag-and-drop, which offers no preview of where the drop lands. A row's context menu carries Play next, which lifts it to the front of the manual run in one step, plus Go to artist, Go to album and Remove from queue. A track the server would not play stays in the list, dimmed and labelled, rather than disappearing.
 
-A manual entry plays next whatever the modes say. Shuffle reorders the context, never the songs someone lined up by hand. It rearranges the queue itself rather than choosing the next index behind it, so the Queue panel always shows the order that will play.
+A manual entry plays next whatever the modes say. Shuffle reorders the context, never the songs someone lined up by hand. It rearranges the queue itself rather than choosing the next index behind it, so the Queue panel always shows the order that will play. Shuffle belongs to each list, matching iOS. When a list is playing, the shuffle button on its page controls the live queue, and the player bar reflects the live state. When the page shows a list that is not playing, tapping shuffle toggles a saved preference for that list without altering the active queue. Starting that list with its Play button or a row starts it shuffled or in order to match that preference. Autoplay radio extending an exhausted queue clears shuffle.
 
 Lyrics follow the existing timed/plain fallback behavior. A timed sheet centres the line being sung. A plain one has no timings to follow, so it walks from the first line to the last across the track instead: one continuous pass, spread over the song's length and driven from the same interpolated clock as the playhead, holding at the top through the intro and at the bottom through the outro. Scrolling by hand stops the crawl for five seconds. Reduced Motion moves it a step per position report rather than per frame. Splynt Connect lists this device and peers, their active track, remote controls, and the handoff action.
 
@@ -239,6 +259,7 @@ Default shortcuts:
 | Volume | Cmd+Up / Cmd+Down | Ctrl+Up / Ctrl+Down |
 | Next/previous | Cmd+Right / Cmd+Left | Ctrl+Right / Ctrl+Left |
 | Queue | Cmd+Shift+Q | Ctrl+Shift+Q |
+| Sleep timer | Option+Shift+T | Alt+Shift+T |
 | Preferences | Cmd+, | Ctrl+, |
 | Full player | Cmd+Shift+F | Ctrl+Shift+F |
 | Fullscreen window | Ctrl+Cmd+F | F11 |
@@ -315,5 +336,50 @@ Desktop v1 is complete only when all of the following pass on real macOS and Win
   from `getArtistInfo2`, or is hidden when there is none.
 - The tray opens the window on left-click and has Play/Pause, Next, and
   Previous. Linux gets MPRIS. New shortcuts: Cmd/Ctrl+S shuffle, Cmd/Ctrl+R
-  repeat, Cmd/Ctrl+Shift+Down mute, Alt/Option+Shift+B like. None fire in a
+  repeat, Cmd/Ctrl+Shift+Down mute, Alt/Option+Shift+B like, Alt/Option+Shift+T sleep timer, Cmd/Ctrl+Shift+F full player. None fire in a
   text field.
+
+## Servers and Settings, 2026-11-15
+
+These follow the iOS app, whose rules are in its `docs/ux/09-settings.md`.
+
+Every server that signs in is saved with its password in the system's
+credential store. Sign out keeps it and asks nothing, because nothing is
+lost. It clears which server is active, so the next launch stays signed out.
+Remove server is the only way to forget one. It asks first and names the size
+of that server's downloads and cached artwork, and it deletes them along with
+the password. Other servers' files stay. Removing the active server signs out
+first.
+
+The front door has two forms. With no saved server it is the sign-in form.
+With saved servers it is Choose a server: one row per server showing its name,
+then the username and address, with Add a server below. A click signs in with
+the saved password. A row whose password the server refused says "Password
+didn't work", and a click opens the form with the address and username filled
+in and the password empty.
+
+The form has address, username and password. A plain `http://` address shows
+a warning before submitting. Advanced holds Allow self-signed certificate and
+custom request headers for a login gate. The host sends those headers with
+every request to that server, streams and artwork included. Errors name the
+server and say what to check. The networking library's own text goes only to
+the diagnostics log, with the URL removed because its query carries the
+sign-in token.
+
+Every switch, from a saved server's row, Add server or a server's Change
+sign-in, runs the same steps. It checks that the new server answers before
+touching anything, then pauses this computer's audio, saves the queue to the
+server it is leaving, and connects. A failed switch keeps the current server,
+queue and screen. The window reopens on the new server's own library,
+settings and queue, and a toast says "Switched to" with its name.
+
+Settings is one page in the iOS groups and order: Account and server,
+Listening (Playback, Equalizer, Lyrics, Audio quality), Downloads and offline,
+Look and feel, Library, then About and help. Each control lives in one place.
+A search field matches every word of a query on its own, and links at the top
+jump to each group. Account and server lists the saved servers with a
+checkmark on the active one. Each has a details page with Use this server,
+Name, the address and login it uses, Change sign-in and Remove server.
+Renaming never reconnects. Switch server in the account menu and on Profile
+opens this group. Reset all settings asks first and leaves servers, downloads
+and the queue alone.

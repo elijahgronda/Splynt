@@ -23,12 +23,13 @@ export function useDownloads() {
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    let active = true;
     let dispose: (() => void) | undefined;
     void listen<DownloadProgress>("download-progress", ({ payload }) => {
       setProgress((current) => ({ ...current, [payload.id]: payload }));
       if (payload.status === "complete") void refresh();
-    }).then((unlisten) => { dispose = unlisten; }).catch(() => undefined);
-    return () => dispose?.();
+    }).then((unlisten) => { if (active) dispose = unlisten; else unlisten(); }).catch(() => undefined);
+    return () => { active = false; dispose?.(); };
   }, [refresh]);
 
   const download = useCallback(async (song: SongSummary) => {

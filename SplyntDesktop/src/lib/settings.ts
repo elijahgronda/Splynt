@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { clampEqualizer, flatEqualizer, type EqualizerSettings } from "./equalizer";
+import { defaultReplayGain, readReplayGainSettings, type ReplayGainSettings } from "./replayGain";
 
 /// Bitrate cap in kbps. 0 is "Original": no transcode, no cap, no target
 /// format — the same tier model the iOS settings store uses.
@@ -48,6 +49,8 @@ export const homeRowLabels: Record<HomeRow, string> = {
 export const lyricsTextSizes = ["small", "standard", "large"] as const;
 export type LyricsTextSize = (typeof lyricsTextSizes)[number];
 
+export type LyricsWordHighlightStyle = "sungWords" | "currentWord";
+
 export const lyricsSources = ["auto", "server", "lrclib"] as const;
 export type LyricsSource = (typeof lyricsSources)[number];
 
@@ -58,6 +61,8 @@ export type DesktopSettings = {
   shuffleMode: ShuffleMode;
   libraryGridView: boolean;
   lyricsAutoScroll: boolean;
+  lyricsWordHighlight: boolean;
+  lyricsWordHighlightStyle: LyricsWordHighlightStyle;
   lyricsTextSize: LyricsTextSize;
   lyricsSource: LyricsSource;
   hideExternalPlaylists: boolean;
@@ -71,17 +76,28 @@ export type DesktopSettings = {
   gapless: boolean;
   autoplay: boolean;
   equalizer: EqualizerSettings;
+  replayGain: ReplayGainSettings;
   hideExplicitContent: boolean;
   keepPlayingInBackground: boolean;
   showTrackQuality: boolean;
   homeRowOrder: HomeRow[];
   hiddenHomeRows: HomeRow[];
+  audioMuseEnabled: boolean;
+  audioMuseAddress: string;
+  audioMuseToken: string;
+  audioMuseServerName: string;
+  audioMuseSongCount: number;
+  audioMuseLimitArtists: boolean;
+  audioMuseRadiusSimilarity: boolean;
+  audioMuseAllowsSelfSignedCert: boolean;
 };
 
 export const defaultSettings: DesktopSettings = {
   shuffleMode: "fewerRepeats",
   libraryGridView: true,
   lyricsAutoScroll: true,
+  lyricsWordHighlight: true,
+  lyricsWordHighlightStyle: "sungWords",
   lyricsTextSize: "standard",
   lyricsSource: "auto",
   hideExternalPlaylists: false,
@@ -95,11 +111,20 @@ export const defaultSettings: DesktopSettings = {
   gapless: true,
   autoplay: true,
   equalizer: flatEqualizer,
+  replayGain: defaultReplayGain,
   hideExplicitContent: false,
   keepPlayingInBackground: false,
   showTrackQuality: false,
   homeRowOrder: [...homeRows],
   hiddenHomeRows: [],
+  audioMuseEnabled: false,
+  audioMuseAddress: "",
+  audioMuseToken: "",
+  audioMuseServerName: "",
+  audioMuseSongCount: 25,
+  audioMuseLimitArtists: true,
+  audioMuseRadiusSimilarity: true,
+  audioMuseAllowsSelfSignedCert: false,
 };
 
 function storageKey(scope: string) {
@@ -122,6 +147,8 @@ function coerce(raw: unknown): DesktopSettings {
     shuffleMode: (shuffleModes as readonly string[]).includes(value.shuffleMode as string) ? value.shuffleMode as ShuffleMode : defaultSettings.shuffleMode,
     libraryGridView: value.libraryGridView === undefined ? defaultSettings.libraryGridView : Boolean(value.libraryGridView),
     lyricsAutoScroll: value.lyricsAutoScroll === undefined ? defaultSettings.lyricsAutoScroll : Boolean(value.lyricsAutoScroll),
+    lyricsWordHighlight: typeof value.lyricsWordHighlight === "boolean" ? value.lyricsWordHighlight : defaultSettings.lyricsWordHighlight,
+    lyricsWordHighlightStyle: value.lyricsWordHighlightStyle === "currentWord" ? "currentWord" : defaultSettings.lyricsWordHighlightStyle,
     lyricsTextSize: (lyricsTextSizes as readonly string[]).includes(value.lyricsTextSize as string) ? value.lyricsTextSize as LyricsTextSize : defaultSettings.lyricsTextSize,
     lyricsSource: (lyricsSources as readonly string[]).includes(value.lyricsSource as string) ? value.lyricsSource as LyricsSource : defaultSettings.lyricsSource,
     hideExternalPlaylists: Boolean(value.hideExternalPlaylists),
@@ -137,6 +164,7 @@ function coerce(raw: unknown): DesktopSettings {
     // Every range and the curve's length are fixed up in one place, so a blob
     // written by an older build cannot reach the filters.
     equalizer: clampEqualizer(value.equalizer),
+    replayGain: readReplayGainSettings(value.replayGain),
     hideExplicitContent: Boolean(value.hideExplicitContent),
     keepPlayingInBackground: Boolean(value.keepPlayingInBackground),
     showTrackQuality: Boolean(value.showTrackQuality),
@@ -147,6 +175,14 @@ function coerce(raw: unknown): DesktopSettings {
       ...homeRows.filter((row) => !savedHomeOrder.includes(row)),
     ],
     hiddenHomeRows,
+    audioMuseEnabled: Boolean(value.audioMuseEnabled),
+    audioMuseAddress: typeof value.audioMuseAddress === "string" ? value.audioMuseAddress.trim() : defaultSettings.audioMuseAddress,
+    audioMuseToken: typeof value.audioMuseToken === "string" ? value.audioMuseToken.trim() : defaultSettings.audioMuseToken,
+    audioMuseServerName: typeof value.audioMuseServerName === "string" ? value.audioMuseServerName.trim() : defaultSettings.audioMuseServerName,
+    audioMuseSongCount: Math.max(5, Math.min(100, Number(value.audioMuseSongCount) || defaultSettings.audioMuseSongCount)),
+    audioMuseLimitArtists: value.audioMuseLimitArtists === undefined ? defaultSettings.audioMuseLimitArtists : Boolean(value.audioMuseLimitArtists),
+    audioMuseRadiusSimilarity: value.audioMuseRadiusSimilarity === undefined ? defaultSettings.audioMuseRadiusSimilarity : Boolean(value.audioMuseRadiusSimilarity),
+    audioMuseAllowsSelfSignedCert: Boolean(value.audioMuseAllowsSelfSignedCert),
   };
 }
 

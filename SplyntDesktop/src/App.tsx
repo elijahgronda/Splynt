@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AuthenticatedShell } from "./components/AuthenticatedShell";
 import { Brand } from "./components/Brand";
 import { LoginView } from "./components/LoginView";
+import { useAppearance } from "./hooks/useAppearance";
 import { cacheConnectedLibrary, readCachedProfile } from "./lib/persistence";
 import type { ConnectedLibrary } from "./types";
 
@@ -15,10 +16,12 @@ function restoreFailureMessage(reason: unknown) {
 }
 
 export default function App() {
+  const appearance = useAppearance();
   const [library, setLibrary] = useState<ConnectedLibrary>();
   const [isRestoring, setIsRestoring] = useState(true);
   const [restoreSlow, setRestoreSlow] = useState(false);
   const [restoreError, setRestoreError] = useState<string>();
+  const [switchNotice, setSwitchNotice] = useState<string>();
   const restoreIgnored = useRef(false);
 
   useEffect(() => {
@@ -94,9 +97,24 @@ export default function App() {
     cacheConnectedLibrary(online);
     setLibrary(online);
   }} />;
-  return <AuthenticatedShell library={library} onConnectionRestored={(connected) => {
-    const online = { ...connected, connection: { status: "online" as const } };
-    cacheConnectedLibrary(online);
-    setLibrary(online);
-  }} onSignedOut={() => setLibrary(undefined)} />;
+  // Keyed by server and username, so a switch remounts the shell: playback,
+  // settings and caches are all scoped to the server they belong to.
+  return <AuthenticatedShell
+    appearance={appearance}
+    initialToast={switchNotice}
+    key={`${library.server.username}@${library.server.displayHost}`}
+    library={library}
+    onConnectionRestored={(connected) => {
+      const online = { ...connected, connection: { status: "online" as const } };
+      cacheConnectedLibrary(online);
+      setLibrary(online);
+    }}
+    onSignedOut={() => { setSwitchNotice(undefined); setLibrary(undefined); }}
+    onSwitched={(connected, notice) => {
+      const online = { ...connected, connection: { status: "online" as const } };
+      cacheConnectedLibrary(online);
+      setSwitchNotice(notice);
+      setLibrary(online);
+    }}
+  />;
 }

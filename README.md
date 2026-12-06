@@ -148,6 +148,11 @@ crossfade, equalizer, synced lyrics and discography pages as the iPhone app,
 plus listening stats and Splynt Connect so you can pass playback between your
 computers.
 
+Connect discovers devices through Bonjour on the same local network. Updated
+apps also save passive device and address observations across restarts. These
+records do not enable VPN discovery or connections to saved addresses. Physical
+LAN exchange and VPN-address visibility still need device verification.
+
 <p align="center">
   <img src="assets/screenshots/desktop/home.webp" alt="Home on desktop, with recently played albums and the player along the bottom" width="98%">
   <img src="assets/screenshots/desktop/artist.webp" alt="An artist page on desktop" width="49%">
