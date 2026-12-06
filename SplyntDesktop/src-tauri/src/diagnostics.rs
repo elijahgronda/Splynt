@@ -293,7 +293,8 @@ mod tests {
 
         fs::write(&marker, b"active").unwrap();
         let past = SystemTime::now() - Duration::from_secs(120);
-        if let Ok(file) = File::open(&marker) {
+        // Windows refuses set_modified on a read-only handle.
+        if let Ok(file) = OpenOptions::new().write(true).open(&marker) {
             let _ = file.set_modified(past);
         }
         let mtime_before = fs::metadata(&marker).unwrap().modified().unwrap();

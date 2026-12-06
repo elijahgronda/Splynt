@@ -1031,7 +1031,8 @@ describe("desktop appearance", () => {
     fireEvent.scroll(scroller, { target: { scrollTop: 1500 } });
     expect(artwork()).toBe(image);
     expect(document.querySelectorAll(".wallpaper-image")).toHaveLength(1);
-  }, 15_000);
+    // Renders 250 rows. GitHub's Intel Mac runner took 20 s.
+  }, 60_000);
 });
 
 describe("multidisc-album-dividers", () => {
