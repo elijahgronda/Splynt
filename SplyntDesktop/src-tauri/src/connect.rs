@@ -1,5 +1,5 @@
 use crate::connect_known::{Discovery, Encounter, Session as KnownSession, Store as KnownStore};
-use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonEvent, RecvTimeoutError, ServiceDaemon, ServiceEvent, ServiceInfo};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -349,7 +349,14 @@ struct PendingProbe {
 struct DiscoveredService {
     socket: SocketAddr,
     last_attempt: Instant,
+    /// The peer answered with another account's fingerprint, usually because
+    /// one side still has an old server address. It is retried once a minute
+    /// rather than every three seconds.
+    rejected: bool,
 }
+
+const RETRY_INTERVAL: Duration = Duration::from_secs(3);
+const REJECTED_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 struct Runtime {
     alive: AtomicBool,
@@ -652,13 +659,16 @@ fn start_address_monitor(runtime: Arc<Runtime>, port: u16) {
         refresh();
         let Some(monitor) = monitor else { return };
         while runtime.alive.load(Ordering::Relaxed) {
-            if matches!(
-                monitor.recv_timeout(Duration::from_secs(1)),
-                Ok(DaemonEvent::IpAdd(_) | DaemonEvent::IpDel(_))
-            ) {
-                thread::sleep(Duration::from_millis(250));
-                while monitor.try_recv().is_ok() {}
-                refresh();
+            match monitor.recv_timeout(Duration::from_secs(1)) {
+                Ok(DaemonEvent::IpAdd(_) | DaemonEvent::IpDel(_)) => {
+                    thread::sleep(Duration::from_millis(250));
+                    while monitor.try_recv().is_ok() {}
+                    refresh();
+                }
+                // A closed channel returns at once, so looping on it would
+                // spin a core.
+                Err(RecvTimeoutError::Disconnected) => break,
+                _ => {}
             }
         }
     });
@@ -708,13 +718,19 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                     };
                     let socket = SocketAddr::new(address.to_ip_addr(), service.get_port());
                     if let Ok(mut discovered) = runtime.discovered.lock() {
-                        discovered.insert(
-                            fullname,
-                            DiscoveredService {
-                                socket,
-                                last_attempt: Instant::now() - Duration::from_secs(10),
-                            },
-                        );
+                        let still_rejected = discovered
+                            .get(&fullname)
+                            .is_some_and(|known| known.rejected && known.socket == socket);
+                        if !still_rejected {
+                            discovered.insert(
+                                fullname,
+                                DiscoveredService {
+                                    socket,
+                                    last_attempt: Instant::now() - Duration::from_secs(10),
+                                    rejected: false,
+                                },
+                            );
+                        }
                     }
                 }
                 Ok(ServiceEvent::ServiceRemoved(_, fullname)) => {
@@ -725,6 +741,7 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                         routes.remove(&fullname);
                     }
                 }
+                Err(RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }
 
@@ -744,7 +761,12 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
                     let is_connected = connected
                         .get(fullname)
                         .is_some_and(|peer_id| live_peers.contains(peer_id));
-                    if !is_connected && service.last_attempt.elapsed() >= Duration::from_secs(3) {
+                    let interval = if service.rejected {
+                        REJECTED_RETRY_INTERVAL
+                    } else {
+                        RETRY_INTERVAL
+                    };
+                    if !is_connected && service.last_attempt.elapsed() >= interval {
                         service.last_attempt = Instant::now();
                         attempts.push((fullname.clone(), service.socket));
                     }
@@ -892,6 +914,11 @@ fn best_clock_offsets(runtime: &Arc<Runtime>) -> HashMap<String, f64> {
 }
 
 fn adopt_stream(runtime: Arc<Runtime>, stream: TcpStream, source: Option<String>) {
+    // On Windows and macOS an accepted socket inherits the listener's
+    // non-blocking mode. A non-blocking socket ignores the read timeout, so
+    // `read_connection` would get WouldBlock back at once and spin a core per
+    // connection. Desktop 1.2.0 did exactly that.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     // Without this a peer that stops reading — a laptop that sleeps, a device
     // that drops off Wi-Fi — fills its socket buffer and blocks `write_all`
@@ -1061,6 +1088,20 @@ fn handle_wire(
     arrived_at: f64,
 ) {
     if message.authentication != runtime.authentication {
+        // Another account, or the same account on an older server address.
+        // The frame still gets no reply, but the socket closes: left open,
+        // every redial kept one more connection and one more thread alive.
+        if let Some(source) = source {
+            if let Ok(mut discovered) = runtime.discovered.lock() {
+                if let Some(service) = discovered.get_mut(source) {
+                    service.rejected = true;
+                    service.last_attempt = Instant::now();
+                }
+            }
+        }
+        if let Ok(stream) = writer.lock() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
         return;
     }
     match message.kind.as_str() {

@@ -83,19 +83,36 @@ pub struct AudioMuseGenerateRequest {
 pub fn validate_config(config: &AudioMuseConfig) -> Result<Url, String> {
     let trimmed = config.address.trim();
     if trimmed.is_empty() {
-        return Err("Enter an AudioMuse HTTP or HTTPS address without login details or query parameters.".to_string());
+        return Err(
+            "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters."
+                .to_string(),
+        );
     }
     let parsed = Url::parse(trimmed).map_err(|_| {
-        "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters.".to_string()
+        "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters."
+            .to_string()
     })?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err("Enter an AudioMuse HTTP or HTTPS address without login details or query parameters.".to_string());
+        return Err(
+            "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters."
+                .to_string(),
+        );
     }
-    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("Enter an AudioMuse HTTP or HTTPS address without login details or query parameters.".to_string());
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(
+            "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters."
+                .to_string(),
+        );
     }
     if parsed.host_str().is_none() || parsed.host_str().unwrap().is_empty() {
-        return Err("Enter an AudioMuse HTTP or HTTPS address without login details or query parameters.".to_string());
+        return Err(
+            "Enter an AudioMuse HTTP or HTTPS address without login details or query parameters."
+                .to_string(),
+        );
     }
     if config.token.contains('\r') || config.token.contains('\n') {
         return Err("The API token cannot contain line breaks.".to_string());
@@ -110,10 +127,17 @@ fn build_client(config: &AudioMuseConfig, timeout_secs: u64) -> Result<Client, S
     if config.allows_self_signed_cert {
         builder = builder.danger_accept_invalid_certs(true);
     }
-    builder.build().map_err(|e| format!("Failed to create HTTP client: {e}"))
+    builder
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))
 }
 
-fn build_endpoint(base: &Url, path: &str, server_name: &str, query_params: &[(&str, &str)]) -> Result<Url, String> {
+fn build_endpoint(
+    base: &Url,
+    path: &str,
+    server_name: &str,
+    query_params: &[(&str, &str)],
+) -> Result<Url, String> {
     let mut url = base.clone();
     let trimmed_path = path.trim_start_matches('/');
     if let Ok(mut segments) = url.path_segments_mut() {
@@ -154,40 +178,63 @@ async fn send_request(
         req = req.json(&json_body);
     }
 
-    let response = req.send().await.map_err(|e| {
-        format!("AudioMuse request failed: {e}")
-    })?;
+    let response = req
+        .send()
+        .await
+        .map_err(|e| format!("AudioMuse request failed: {e}"))?;
 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        return Err("AudioMuse refused the API token. Check it in Settings, AudioMuse.".to_string());
+        return Err(
+            "AudioMuse refused the API token. Check it in Settings, AudioMuse.".to_string(),
+        );
     }
 
-    if let Some(content_type) = response.headers().get("content-type").and_then(|h| h.to_str().ok()) {
+    if let Some(content_type) = response
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+    {
         if content_type.contains("text/html") {
-            return Err("AudioMuse returned a web page. Check the address and any login gate.".to_string());
+            return Err(
+                "AudioMuse returned a web page. Check the address and any login gate.".to_string(),
+            );
         }
     }
 
     if status.is_redirection() {
-        return Err("AudioMuse returned a web page. Check the address and any login gate.".to_string());
+        return Err(
+            "AudioMuse returned a web page. Check the address and any login gate.".to_string(),
+        );
     }
 
     if status == StatusCode::NOT_FOUND {
-        return Err(format!("AudioMuse returned 404 for /{}. Check its base address and version.", url.path().trim_start_matches('/')));
+        return Err(format!(
+            "AudioMuse returned 404 for /{}. Check its base address and version.",
+            url.path().trim_start_matches('/')
+        ));
     }
 
     if !status.is_success() {
-        return Err(format!("AudioMuse couldn't complete the request. Server response {}.", status.as_u16()));
+        return Err(format!(
+            "AudioMuse couldn't complete the request. Server response {}.",
+            status.as_u16()
+        ));
     }
 
-    let bytes = response.bytes().await.map_err(|e| format!("Failed to read AudioMuse response: {e}"))?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read AudioMuse response: {e}"))?;
     serde_json::from_slice::<Value>(&bytes).map_err(|_| {
         "AudioMuse returned an unsupported response. Check its version and music server selection.".to_string()
     })
 }
 
-pub fn validate_and_deduplicate_songs(songs: Vec<AudioMuseSong>, limit: usize) -> Result<Vec<AudioMuseSong>, String> {
+pub fn validate_and_deduplicate_songs(
+    songs: Vec<AudioMuseSong>,
+    limit: usize,
+) -> Result<Vec<AudioMuseSong>, String> {
     // Canonical AudioMuse ids and External content are never playable Navidrome ids.
     for song in &songs {
         if song.id.is_empty() || song.id.starts_with("fp_") || song.id.starts_with("ext-") {
@@ -207,7 +254,9 @@ pub fn validate_and_deduplicate_songs(songs: Vec<AudioMuseSong>, limit: usize) -
 }
 
 #[tauri::command]
-pub async fn audiomuse_test_connection(config: AudioMuseConfig) -> Result<AudioMuseTestResult, String> {
+pub async fn audiomuse_test_connection(
+    config: AudioMuseConfig,
+) -> Result<AudioMuseTestResult, String> {
     let base_url = validate_config(&config)?;
     let client = build_client(&config, 20)?;
 
@@ -216,13 +265,24 @@ pub async fn audiomuse_test_connection(config: AudioMuseConfig) -> Result<AudioM
         &base_url,
         "api/search_tracks",
         &config.server_name,
-        &[("search_query", "a"), ("title", "a"), ("start", "0"), ("end", "1")],
+        &[
+            ("search_query", "a"),
+            ("title", "a"),
+            ("start", "0"),
+            ("end", "1"),
+        ],
     )?;
     let _ = send_request(&client, Method::GET, search_url, &config.token, None).await?;
 
     // Check config defaults for default_ai_provider
-    let defaults_url = build_endpoint(&base_url, "chat/api/config_defaults", &config.server_name, &[])?;
-    let defaults_val = send_request(&client, Method::GET, defaults_url, &config.token, None).await?;
+    let defaults_url = build_endpoint(
+        &base_url,
+        "chat/api/config_defaults",
+        &config.server_name,
+        &[],
+    )?;
+    let defaults_val =
+        send_request(&client, Method::GET, defaults_url, &config.token, None).await?;
 
     let ai_provider = defaults_val
         .get("default_ai_provider")
@@ -250,7 +310,12 @@ pub async fn audiomuse_search_tracks(
         &base_url,
         "api/search_tracks",
         &config.server_name,
-        &[("search_query", &query), ("title", &query), ("start", "0"), ("end", &limit)],
+        &[
+            ("search_query", &query),
+            ("title", &query),
+            ("start", "0"),
+            ("end", &limit),
+        ],
     )?;
 
     let val = send_request(&client, Method::GET, url, &config.token, None).await?;
@@ -261,10 +326,12 @@ pub async fn audiomuse_search_tracks(
 }
 
 #[tauri::command]
-pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec<AudioMuseSong>, String> {
+pub async fn audiomuse_generate(
+    request: AudioMuseGenerateRequest,
+) -> Result<Vec<AudioMuseSong>, String> {
     let config = &request.config;
     let base_url = validate_config(config)?;
-    let song_count = config.song_count.max(5).min(100);
+    let song_count = config.song_count.clamp(5, 100);
 
     match request.mode.as_str() {
         "prompt" | "describe" => {
@@ -284,7 +351,8 @@ pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec
                 body["server"] = json!(config.server_name.trim());
             }
 
-            let mood_result = send_request(&client, Method::POST, chat_url, &config.token, Some(body)).await;
+            let mood_result =
+                send_request(&client, Method::POST, chat_url, &config.token, Some(body)).await;
             let mut resolved_songs: Option<Vec<AudioMuseSong>> = None;
 
             if let Ok(val) = mood_result {
@@ -294,7 +362,9 @@ pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec
                     .unwrap_or("");
                 if ai_provider.to_uppercase() != "NONE" {
                     if let Some(results) = val.pointer("/response/query_results") {
-                        if let Ok(songs) = serde_json::from_value::<Vec<AudioMuseSong>>(results.clone()) {
+                        if let Ok(songs) =
+                            serde_json::from_value::<Vec<AudioMuseSong>>(results.clone())
+                        {
                             if !songs.is_empty() {
                                 resolved_songs = Some(songs);
                             }
@@ -306,12 +376,20 @@ pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec
             // 2. If chatPlaylist had no AI model or failed, fallback to CLAP text search
             if resolved_songs.is_none() {
                 let clap_client = build_client(config, 60)?;
-                let clap_url = build_endpoint(&base_url, "api/clap/search", &config.server_name, &[])?;
+                let clap_url =
+                    build_endpoint(&base_url, "api/clap/search", &config.server_name, &[])?;
                 let clap_body = json!({
                     "query": prompt,
                     "limit": song_count,
                 });
-                let clap_result = send_request(&clap_client, Method::POST, clap_url, &config.token, Some(clap_body)).await;
+                let clap_result = send_request(
+                    &clap_client,
+                    Method::POST,
+                    clap_url,
+                    &config.token,
+                    Some(clap_body),
+                )
+                .await;
                 match clap_result {
                     Ok(val) => {
                         let list = val.get("results").cloned().unwrap_or(val);
@@ -344,7 +422,11 @@ pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec
                 &base_url,
                 "api/find_path",
                 &config.server_name,
-                &[("start_song_id", start), ("end_song_id", end), ("max_steps", &max_steps)],
+                &[
+                    ("start_song_id", start),
+                    ("end_song_id", end),
+                    ("max_steps", &max_steps),
+                ],
             )?;
 
             let val = send_request(&client, Method::GET, url, &config.token, None).await
@@ -399,19 +481,26 @@ pub async fn audiomuse_generate(request: AudioMuseGenerateRequest) -> Result<Vec
                     "items": items,
                     "n": song_count,
                 });
-                let val = send_request(&client, Method::POST, url, &config.token, Some(body)).await?;
+                let val =
+                    send_request(&client, Method::POST, url, &config.token, Some(body)).await?;
                 let results = val.get("results").cloned().unwrap_or(val);
                 let songs: Vec<AudioMuseSong> = serde_json::from_value(results).map_err(|_| {
                     "AudioMuse returned an unsupported response. Check its version and music server selection.".to_string()
                 })?;
                 let seed_set: HashSet<String> = seeds.into_iter().collect();
-                let without_seeds: Vec<AudioMuseSong> = songs.into_iter().filter(|s| !seed_set.contains(&s.id)).collect();
+                let without_seeds: Vec<AudioMuseSong> = songs
+                    .into_iter()
+                    .filter(|s| !seed_set.contains(&s.id))
+                    .collect();
                 validate_and_deduplicate_songs(without_seeds, song_count as usize)
             }
         }
 
         "artist" => {
-            let artist_ref = request.artist_id.or(request.artist_name).unwrap_or_default();
+            let artist_ref = request
+                .artist_id
+                .or(request.artist_name)
+                .unwrap_or_default();
             if artist_ref.trim().is_empty() {
                 return Err("Pick an artist to build a playlist from.".to_string());
             }
@@ -466,20 +555,44 @@ mod tests {
     #[test]
     fn validates_and_deduplicates_songs() {
         let raw = vec![
-            AudioMuseSong { id: "song-1".to_string(), title: "One".to_string(), artist: "Artist".to_string() },
-            AudioMuseSong { id: "song-1".to_string(), title: "One".to_string(), artist: "Artist".to_string() },
-            AudioMuseSong { id: "song-2".to_string(), title: "Two".to_string(), artist: "Artist".to_string() },
-            AudioMuseSong { id: "song-3".to_string(), title: "Three".to_string(), artist: "Artist".to_string() },
+            AudioMuseSong {
+                id: "song-1".to_string(),
+                title: "One".to_string(),
+                artist: "Artist".to_string(),
+            },
+            AudioMuseSong {
+                id: "song-1".to_string(),
+                title: "One".to_string(),
+                artist: "Artist".to_string(),
+            },
+            AudioMuseSong {
+                id: "song-2".to_string(),
+                title: "Two".to_string(),
+                artist: "Artist".to_string(),
+            },
+            AudioMuseSong {
+                id: "song-3".to_string(),
+                title: "Three".to_string(),
+                artist: "Artist".to_string(),
+            },
         ];
         let valid = validate_and_deduplicate_songs(raw, 2).expect("should succeed");
         assert_eq!(valid.len(), 2);
         assert_eq!(valid[0].id, "song-1");
         assert_eq!(valid[1].id, "song-2");
 
-        let bad_fp = vec![AudioMuseSong { id: "fp_123".to_string(), title: "".to_string(), artist: "".to_string() }];
+        let bad_fp = vec![AudioMuseSong {
+            id: "fp_123".to_string(),
+            title: "".to_string(),
+            artist: "".to_string(),
+        }];
         assert!(validate_and_deduplicate_songs(bad_fp, 10).is_err());
 
-        let bad_ext = vec![AudioMuseSong { id: "ext-yt-123".to_string(), title: "".to_string(), artist: "".to_string() }];
+        let bad_ext = vec![AudioMuseSong {
+            id: "ext-yt-123".to_string(),
+            title: "".to_string(),
+            artist: "".to_string(),
+        }];
         assert!(validate_and_deduplicate_songs(bad_ext, 10).is_err());
 
         let empty = vec![];
@@ -494,7 +607,8 @@ mod tests {
             "api/search_tracks",
             "navidrome_main",
             &[("query", "jazz"), ("count", "10")],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(url.scheme(), "https");
         assert_eq!(url.host_str(), Some("audiomuse.local"));
         assert_eq!(url.port(), Some(8080));
@@ -523,7 +637,10 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let res = rt.block_on(audiomuse_generate(req));
         assert!(res.is_err());
-        assert_eq!(res.unwrap_err(), "Pick a first and a last song to build a journey.");
+        assert_eq!(
+            res.unwrap_err(),
+            "Pick a first and a last song to build a journey."
+        );
     }
 
     #[test]
@@ -544,7 +661,10 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let res = rt.block_on(audiomuse_generate(req));
         assert!(res.is_err());
-        assert_eq!(res.unwrap_err(), "Describe a sound, a mood or a moment in your own words.");
+        assert_eq!(
+            res.unwrap_err(),
+            "Describe a sound, a mood or a moment in your own words."
+        );
     }
 
     #[test]

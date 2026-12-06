@@ -240,7 +240,7 @@ fn space_words(text: &str, start: f64, end: f64) -> Vec<LyricsWord> {
     weighted
         .into_iter()
         .map(|(piece, weight)| {
-            let word = if weight > 0.0 {
+            if weight > 0.0 {
                 let next = cursor + (end - start) * weight / total;
                 let word = LyricsWord {
                     value: piece.into(),
@@ -255,8 +255,7 @@ fn space_words(text: &str, start: f64, end: f64) -> Vec<LyricsWord> {
                     start: None,
                     end: None,
                 }
-            };
-            word
+            }
         })
         .collect()
 }

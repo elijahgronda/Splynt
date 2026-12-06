@@ -4,10 +4,11 @@ use crate::lyrics_index::{
 };
 use crate::lyrics_timing::{estimate_words, parse_lrc, structured_lyrics};
 use crate::models::{
-    AlbumDetail, AlbumList, AlbumSummary, ArtistCredit, ArtistDetail, ConnectRequest, ConnectedLibrary, Envelope,
-    GenreEntry, GenreShelf, HomeOverview, LibraryOverview, ListeningSnapshot, LyricsLine, LyricsResult,
-    PlayQueueSnapshot, PlayedSong, PlaylistDetail, RadioResult, ReplayGain, RequestHeader, SearchResults,
-    ServerInfo, ServerPlay, SongSummary, SubsonicScanStatus,
+    AlbumDetail, AlbumList, AlbumSummary, ArtistCredit, ArtistDetail, ConnectRequest,
+    ConnectedLibrary, Envelope, GenreEntry, GenreShelf, HomeOverview, LibraryOverview,
+    ListeningSnapshot, LyricsLine, LyricsResult, PlayQueueSnapshot, PlayedSong, PlaylistDetail,
+    RadioResult, ReplayGain, RequestHeader, SearchResults, ServerInfo, ServerPlay, SongSummary,
+    SubsonicScanStatus,
 };
 use axum::{
     body::Body,
@@ -961,7 +962,11 @@ pub(crate) async fn get_genres(
     let response = session_request(&session, "getGenres.view", &[]).await?;
     let mut genres = response.response.genres.unwrap_or_default().genre;
     genres.retain(|genre| !genre.name.trim().is_empty());
-    genres.sort_by(|a, b| b.song_count.cmp(&a.song_count).then_with(|| a.name.cmp(&b.name)));
+    genres.sort_by(|a, b| {
+        b.song_count
+            .cmp(&a.song_count)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(genres)
 }
 
@@ -1514,7 +1519,10 @@ pub(crate) fn lyrics_index_status(app: tauri::AppHandle) -> LyricsIndexStatus {
     lyrics_status(&app)
 }
 
-async fn server_song_page(session: &ServerSession, offset: usize) -> Result<Vec<SongSummary>, String> {
+async fn server_song_page(
+    session: &ServerSession,
+    offset: usize,
+) -> Result<Vec<SongSummary>, String> {
     let response = session_request(
         session,
         "search3.view",
@@ -1595,13 +1603,20 @@ async fn native_song_catalogue(
             break;
         }
     }
-    let catalogue = SongCatalogue { songs: Arc::new(songs), complete };
+    let catalogue = SongCatalogue {
+        songs: Arc::new(songs),
+        complete,
+    };
     *cache = Some((Instant::now(), catalogue.clone()));
     Ok(catalogue)
 }
 
 fn suggestion_key(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 fn suggestion_artist(song: &SongSummary) -> String {
@@ -1645,7 +1660,8 @@ fn rank_playlist_suggestions(
         .iter()
         .filter(|song| {
             is_native(&song.id)
-                && (!hide_explicit || matches!(song.explicit_status.as_deref(), None | Some("clean")))
+                && (!hide_explicit
+                    || matches!(song.explicit_status.as_deref(), None | Some("clean")))
         })
         .map(|song| (song, suggestion_artist(song), suggestion_genres(song)))
         .collect();
@@ -1661,7 +1677,9 @@ fn rank_playlist_suggestions(
             album_tags.entry(album_id).or_insert(tags.as_slice());
         }
         if !artist.is_empty() {
-            artist_tags.entry(artist.as_str()).or_insert(tags.as_slice());
+            artist_tags
+                .entry(artist.as_str())
+                .or_insert(tags.as_slice());
         }
     }
     let backfilled = |song: &SongSummary, artist: &str| {
@@ -1675,11 +1693,17 @@ fn rank_playlist_suggestions(
 
     let mut seed: Vec<_> = tracks.iter().collect();
     if seed.is_empty() {
-        seed.extend(native.iter().map(|(song, _, _)| *song).filter(|song| {
-            song.starred.is_some() || song.play_count.unwrap_or_default() > 0
-        }));
+        seed.extend(
+            native
+                .iter()
+                .map(|(song, _, _)| *song)
+                .filter(|song| song.starred.is_some() || song.play_count.unwrap_or_default() > 0),
+        );
         seed.sort_unstable_by_key(|song| {
-            (std::cmp::Reverse((song.starred.is_some(), song.play_count.unwrap_or_default())), &song.id)
+            (
+                std::cmp::Reverse((song.starred.is_some(), song.play_count.unwrap_or_default())),
+                &song.id,
+            )
         });
         seed.truncate(5);
     }
@@ -1697,9 +1721,17 @@ fn rank_playlist_suggestions(
         }
         let artist = suggestion_artist(song);
         recordings.insert((suggestion_key(&song.title), artist.clone()));
-        let enriched = by_id.get(song.id.as_str()).copied().copied().unwrap_or(song);
+        let enriched = by_id
+            .get(song.id.as_str())
+            .copied()
+            .copied()
+            .unwrap_or(song);
         let tags = suggestion_genres(enriched);
-        let tags = if tags.is_empty() { backfilled(enriched, &artist) } else { &tags };
+        let tags = if tags.is_empty() {
+            backfilled(enriched, &artist)
+        } else {
+            &tags
+        };
         for tag in tags {
             *seed_tags.entry(tag.clone()).or_default() += 1;
         }
@@ -1714,8 +1746,17 @@ fn rank_playlist_suggestions(
         if member_ids.contains(song.id.as_str()) {
             continue;
         }
-        let tags = if tags.is_empty() { backfilled(song, artist) } else { tags };
-        let genre_fit = tags.iter().filter_map(|tag| seed_tags.get(tag)).copied().max().unwrap_or(0) as f64
+        let tags = if tags.is_empty() {
+            backfilled(song, artist)
+        } else {
+            tags
+        };
+        let genre_fit = tags
+            .iter()
+            .filter_map(|tag| seed_tags.get(tag))
+            .copied()
+            .max()
+            .unwrap_or(0) as f64
             / max_tag_count;
         let artist_count = seed_artists.get(artist).copied().unwrap_or(0);
         if genre_fit == 0.0 && artist_count == 0 {
@@ -1725,20 +1766,33 @@ fn rank_playlist_suggestions(
         if recordings.contains(&recording) {
             continue;
         }
-        let artist_fit = if artist_count == 0 { 0.0 } else {
+        let artist_fit = if artist_count == 0 {
+            0.0
+        } else {
             (0.5 + 2.5 * artist_count as f64 / member_ids.len() as f64).min(1.0)
         };
         let affinity = f64::from(song.play_count.unwrap_or(0).min(20)) / 1_000.0
             + if song.starred.is_some() { 0.02 } else { 0.0 };
         let score = 0.65 * genre_fit + 0.35 * artist_fit + affinity;
-        ranked.push((avoiding.contains(&song.id), score, suggestion_tiebreak(playlist_id, refresh, &song.id), *song, recording));
+        ranked.push((
+            avoiding.contains(&song.id),
+            score,
+            suggestion_tiebreak(playlist_id, refresh, &song.id),
+            *song,
+            recording,
+        ));
     }
     ranked.sort_unstable_by(|a, b| {
-        a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.cmp(&b.2)).then_with(|| a.3.id.cmp(&b.3.id))
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.id.cmp(&b.3.id))
     });
     ranked
         .into_iter()
-        .filter(|(_, _, _, song, recording)| member_ids.insert(&song.id) && recordings.insert(recording.clone()))
+        .filter(|(_, _, _, song, recording)| {
+            member_ids.insert(&song.id) && recordings.insert(recording.clone())
+        })
         .take(PLAYLIST_SUGGESTION_LIMIT)
         .map(|(_, _, _, song, _)| song.clone())
         .collect()
@@ -1759,9 +1813,18 @@ pub(crate) async fn get_playlist_suggestions(
     if !can_suggest_for_playlist(&playlist, &session) {
         return Ok(Vec::new());
     }
-    let catalogue = native_song_catalogue(&session, &prefs, "playlist recommendations").await?.songs;
+    let catalogue = native_song_catalogue(&session, &prefs, "playlist recommendations")
+        .await?
+        .songs;
     tauri::async_runtime::spawn_blocking(move || {
-        rank_playlist_suggestions(&playlist_id, &playlist.songs, &catalogue, hide_explicit, &avoiding, refresh)
+        rank_playlist_suggestions(
+            &playlist_id,
+            &playlist.songs,
+            &catalogue,
+            hide_explicit,
+            &avoiding,
+            refresh,
+        )
     })
     .await
     .map_err(|_| "Recommendations could not be prepared.".to_string())
@@ -2138,9 +2201,9 @@ async fn navidrome_played_songs(session: &ServerSession, jwt: &str) -> Option<Ve
                     title: json_string(row, "title").unwrap_or_default(),
                     artist: json_string(row, "artist").unwrap_or_default(),
                     artist_id: json_string(row, "artistId"),
-                    artists: row
-                        .get("artists")
-                        .and_then(|val| serde_json::from_value::<Vec<ArtistCredit>>(val.clone()).ok()),
+                    artists: row.get("artists").and_then(|val| {
+                        serde_json::from_value::<Vec<ArtistCredit>>(val.clone()).ok()
+                    }),
                     display_artist: json_string(row, "displayArtist"),
                     album: json_string(row, "album").unwrap_or_default(),
                     // Navidrome serves an album's cover under the album id,
@@ -2250,7 +2313,12 @@ pub(crate) async fn get_artist_listening_coverage(
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
-        artist_catalogue_coverage(&catalogue.songs, artist_id.as_deref(), &artist_name, &heard_ids)
+        artist_catalogue_coverage(
+            &catalogue.songs,
+            artist_id.as_deref(),
+            &artist_name,
+            &heard_ids,
+        )
     })
     .await
     .map_err(|_| "Artist catalogue coverage could not be prepared.".to_string())
@@ -2547,7 +2615,11 @@ pub(crate) async fn add_song_to_playlist(
     append_playlist_song(&session, &playlist_id, &song_id).await
 }
 
-async fn append_playlist_song(session: &ServerSession, playlist_id: &str, song_id: &str) -> Result<(), String> {
+async fn append_playlist_song(
+    session: &ServerSession,
+    playlist_id: &str,
+    song_id: &str,
+) -> Result<(), String> {
     session_request(
         session,
         "updatePlaylist.view",
@@ -2660,12 +2732,8 @@ pub(crate) async fn update_playlist(
     public: Option<bool>,
     state: tauri::State<'_, SessionState>,
 ) -> Result<(), String> {
-    let params = build_update_playlist_params(
-        &playlist_id,
-        name.as_deref(),
-        comment.as_deref(),
-        public,
-    )?;
+    let params =
+        build_update_playlist_params(&playlist_id, name.as_deref(), comment.as_deref(), public)?;
     if params.len() == 1 {
         return Ok(());
     }
@@ -2752,7 +2820,11 @@ pub(crate) async fn upload_playlist_cover(
         return Err("Choose a playlist to update.".into());
     };
     // Encoding can outlast a server switch. Never send a pick to the new account.
-    let scope = format!("{}|{}", display_host(&session.identity_url), session.username);
+    let scope = format!(
+        "{}|{}",
+        display_host(&session.identity_url),
+        session.username
+    );
     if !fields.any(|(key, value)| key == "profile" && value == scope) {
         return Err("The active server changed. Open the playlist and try again.".into());
     }
@@ -2878,7 +2950,12 @@ pub(crate) async fn set_playlist_songs(
     let _edit = session.playlist_edits.lock().await;
     let existing = server_playlist(&session, &playlist_id).await?;
     if let Some(expected) = expected_song_ids {
-        if existing.songs.iter().map(|song| &song.id).ne(expected.iter()) {
+        if existing
+            .songs
+            .iter()
+            .map(|song| &song.id)
+            .ne(expected.iter())
+        {
             return Err("The playlist changed before the order could be saved.".into());
         }
     }
@@ -3988,26 +4065,35 @@ async fn api_request(
         ) });
     }
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Err(ApiRequestError { unavailable: true, message: format!(
-            "No music server answered at {}. Check the address and its path.",
-            display_host(base_url)
-        ) });
+        return Err(ApiRequestError {
+            unavailable: true,
+            message: format!(
+                "No music server answered at {}. Check the address and its path.",
+                display_host(base_url)
+            ),
+        });
     }
     if !status.is_success() {
-        return Err(ApiRequestError { unavailable: unavailable_status(status), message: format!(
-            "{} answered with an error (HTTP {}). Try again in a moment.",
-            display_host(base_url),
-            status.as_u16()
-        ) });
+        return Err(ApiRequestError {
+            unavailable: unavailable_status(status),
+            message: format!(
+                "{} answered with an error (HTTP {}). Try again in a moment.",
+                display_host(base_url),
+                status.as_u16()
+            ),
+        });
     }
-    response.json::<Envelope>().await.map_err(|error| ApiRequestError {
-        unavailable: true,
-        message: if error.is_timeout() || error.is_body() {
-            connection_error(error, base_url)
-        } else {
-            "That address answered, but it isn't a Navidrome or Subsonic server.".into()
-        },
-    })
+    response
+        .json::<Envelope>()
+        .await
+        .map_err(|error| ApiRequestError {
+            unavailable: true,
+            message: if error.is_timeout() || error.is_body() {
+                connection_error(error, base_url)
+            } else {
+                "That address answered, but it isn't a Navidrome or Subsonic server.".into()
+            },
+        })
 }
 
 fn authenticated_url(
@@ -4031,7 +4117,12 @@ fn ensure_ok(envelope: &Envelope) -> Result<(), String> {
     }
     // Subsonic's error codes: 40 is a wrong username or password, 41 a
     // server that does not accept token sign-in.
-    match envelope.response.error.as_ref().and_then(|error| error.code) {
+    match envelope
+        .response
+        .error
+        .as_ref()
+        .and_then(|error| error.code)
+    {
         Some(40) => return Err(PASSWORD_REJECTED.to_string()),
         Some(41) => {
             return Err("This server doesn't support the secure sign-in Splynt uses.".to_string())
@@ -4056,7 +4147,10 @@ fn connection_error(error: reqwest::Error, base_url: &Url) -> String {
     detail.insert("error".into(), error.to_string().into());
     crate::diagnostics::log_detail("server_connection_failed", detail);
     if error.is_timeout() {
-        format!("{} didn't answer in time. Check that the server is running.", display_host(base_url))
+        format!(
+            "{} didn't answer in time. Check that the server is running.",
+            display_host(base_url)
+        )
     } else {
         format!(
             "Splynt couldn't reach {}. Check the address and try again.",
@@ -4304,7 +4398,9 @@ fn remove_active_profile() -> Result<(), String> {
         store.profiles.retain(|profile| &profile.id != active);
     }
     save_or_delete_store(&store)?;
-    if let Some(active) = active { crate::connect::forget_known_devices(&active); }
+    if let Some(active) = active {
+        crate::connect::forget_known_devices(&active);
+    }
     Ok(())
 }
 
@@ -4334,7 +4430,8 @@ mod tests {
         parse_lrc, rank_playlist_suggestions,
     };
     use crate::models::{
-        AlbumDetail, AlbumSummary, ArtistDetail, Envelope, PlaylistDetail, SearchResults, SongSummary,
+        AlbumDetail, AlbumSummary, ArtistDetail, Envelope, PlaylistDetail, SearchResults,
+        SongSummary,
     };
 
     fn suggestion_song(id: &str, title: &str, artist: &str) -> SongSummary {
@@ -4361,11 +4458,14 @@ mod tests {
             song("ext-spotify-track-entry", Some("band"), 1),
         ];
         let heard = ["local".to_string(), "removed".to_string()];
-        let coverage = super::artist_catalogue_coverage(&catalogue, Some("band"), "Band", &heard).unwrap();
+        let coverage =
+            super::artist_catalogue_coverage(&catalogue, Some("band"), "Band", &heard).unwrap();
         assert_eq!((coverage.heard, coverage.total), (2, 3));
         let coverage = super::artist_catalogue_coverage(&catalogue, None, "band", &heard).unwrap();
         assert_eq!((coverage.heard, coverage.total), (1, 1));
-        assert!(super::artist_catalogue_coverage(&catalogue, Some("missing"), "Band", &heard).is_none());
+        assert!(
+            super::artist_catalogue_coverage(&catalogue, Some("missing"), "Band", &heard).is_none()
+        );
     }
 
     #[test]
@@ -4395,7 +4495,14 @@ mod tests {
             suggestion_song("ext-provider-song-1", "External", "Band"),
             suggestion_song("unrelated", "Unrelated", "Someone Else"),
         ];
-        let ranked = rank_playlist_suggestions("playlist", &[seed], &catalogue, true, &Default::default(), 0);
+        let ranked = rank_playlist_suggestions(
+            "playlist",
+            &[seed],
+            &catalogue,
+            true,
+            &Default::default(),
+            0,
+        );
         let ids: Vec<_> = ranked.iter().map(|song| song.id.as_str()).collect();
         assert_eq!(ids, ["genre", "artist"]);
     }
@@ -4410,21 +4517,38 @@ mod tests {
             r#"{"id":"played","title":"Played Song","artist":"Singer","playCount":10}"#,
         )
         .unwrap();
-        let candidates = [suggestion_song("same", "Another Song", "Band"), suggestion_song("related", "Another Song", "Singer")];
-        assert!(rank_playlist_suggestions("playlist", &[], &candidates, false, &Default::default(), 0).is_empty());
+        let candidates = [
+            suggestion_song("same", "Another Song", "Band"),
+            suggestion_song("related", "Another Song", "Singer"),
+        ];
+        assert!(rank_playlist_suggestions(
+            "playlist",
+            &[],
+            &candidates,
+            false,
+            &Default::default(),
+            0
+        )
+        .is_empty());
         let catalogue: Vec<_> = [liked, played].into_iter().chain(candidates).collect();
-        let picks = rank_playlist_suggestions("playlist", &[], &catalogue, false, &Default::default(), 0);
+        let picks =
+            rank_playlist_suggestions("playlist", &[], &catalogue, false, &Default::default(), 0);
         assert_eq!(picks.len(), 2);
         assert!(picks.iter().any(|song| song.id == "related"));
     }
 
     #[test]
     fn large_playlist_suggestions_are_bounded_and_refresh_prefers_unseen_tracks() {
-        let catalogue: Vec<_> = (0..10_100).map(|i| suggestion_song(&i.to_string(), &format!("Song {i}"), "Band")).collect();
+        let catalogue: Vec<_> = (0..10_100)
+            .map(|i| suggestion_song(&i.to_string(), &format!("Song {i}"), "Band"))
+            .collect();
         let seed = &catalogue[..10_050];
-        let first = rank_playlist_suggestions("playlist", seed, &catalogue, false, &Default::default(), 0);
+        let first =
+            rank_playlist_suggestions("playlist", seed, &catalogue, false, &Default::default(), 0);
         assert_eq!(first.len(), 30);
-        assert!(first.iter().all(|song| song.id.parse::<usize>().unwrap() >= seed.len()));
+        assert!(first
+            .iter()
+            .all(|song| song.id.parse::<usize>().unwrap() >= seed.len()));
         let avoiding = first.iter().map(|song| song.id.clone()).collect();
         let next = rank_playlist_suggestions("playlist", seed, &catalogue, false, &avoiding, 1);
         assert_eq!(next.len(), 30);
@@ -4525,7 +4649,7 @@ mod tests {
         .unwrap();
         let (session, _) = open_session(&saved, &super::PlaybackPrefsState::default(), None)
             .await
-        .unwrap();
+            .unwrap();
         let jpeg = [0xff, 0xd8, 0xff, 0xd9];
         assert_eq!(
             send_playlist_cover(&session, "p1", &jpeg)
@@ -4934,10 +5058,22 @@ mod tests {
         assert_eq!(song.content_type.as_deref(), Some("audio/flac"));
 
         let serialized = serde_json::to_value(&song).unwrap();
-        assert_eq!(serialized.get("bitDepth").and_then(|v| v.as_u64()), Some(24));
-        assert_eq!(serialized.get("samplingRate").and_then(|v| v.as_u64()), Some(96000));
-        assert_eq!(serialized.get("channelCount").and_then(|v| v.as_u64()), Some(2));
-        assert_eq!(serialized.get("contentType").and_then(|v| v.as_str()), Some("audio/flac"));
+        assert_eq!(
+            serialized.get("bitDepth").and_then(|v| v.as_u64()),
+            Some(24)
+        );
+        assert_eq!(
+            serialized.get("samplingRate").and_then(|v| v.as_u64()),
+            Some(96000)
+        );
+        assert_eq!(
+            serialized.get("channelCount").and_then(|v| v.as_u64()),
+            Some(2)
+        );
+        assert_eq!(
+            serialized.get("contentType").and_then(|v| v.as_str()),
+            Some("audio/flac")
+        );
     }
 
     #[test]
@@ -5042,8 +5178,12 @@ mod tests {
 
     #[test]
     fn preserves_songs_with_absent_or_malformed_replay_gain_tags() {
-        let song: SongSummary = serde_json::from_str(r#"{"id":"old","title":"Cached song"}"#).unwrap();
-        assert!(serde_json::to_value(song).unwrap().get("replayGain").is_none());
+        let song: SongSummary =
+            serde_json::from_str(r#"{"id":"old","title":"Cached song"}"#).unwrap();
+        assert!(serde_json::to_value(song)
+            .unwrap()
+            .get("replayGain")
+            .is_none());
 
         for tags in [
             serde_json::Value::Null,
@@ -5054,7 +5194,10 @@ mod tests {
                 "id": "untagged", "title": "Untagged song", "replayGain": tags
             }))
             .unwrap();
-            assert!(serde_json::to_value(song).unwrap().get("replayGain").is_none());
+            assert!(serde_json::to_value(song)
+                .unwrap()
+                .get("replayGain")
+                .is_none());
         }
 
         let song: SongSummary = serde_json::from_value(serde_json::json!({
@@ -5131,7 +5274,10 @@ mod tests {
             }
         }"#;
         let envelope: Envelope = serde_json::from_str(scanning_body).unwrap();
-        let status = envelope.response.scan_status.expect("scanStatus must be present");
+        let status = envelope
+            .response
+            .scan_status
+            .expect("scanStatus must be present");
         assert!(status.scanning);
         assert_eq!(status.count, Some(12345));
 
@@ -5145,7 +5291,10 @@ mod tests {
             }
         }"#;
         let envelope: Envelope = serde_json::from_str(idle_body).unwrap();
-        let status = envelope.response.scan_status.expect("scanStatus must be present");
+        let status = envelope
+            .response
+            .scan_status
+            .expect("scanStatus must be present");
         assert!(!status.scanning);
         assert_eq!(status.count, Some(54321));
 
@@ -5158,7 +5307,10 @@ mod tests {
             }
         }"#;
         let envelope: Envelope = serde_json::from_str(missing_count_body).unwrap();
-        let status = envelope.response.scan_status.expect("scanStatus must be present");
+        let status = envelope
+            .response
+            .scan_status
+            .expect("scanStatus must be present");
         assert!(!status.scanning);
         assert_eq!(status.count, None);
     }
@@ -5236,7 +5388,10 @@ mod tests {
         let result = serde_json::to_value(lyrics.unwrap()).unwrap();
         assert_eq!(result["lines"][0]["value"], "Été été");
         assert_eq!(result["lines"][0]["words"][0]["start"], 1.2);
-        assert_eq!(result["lines"][0]["words"][1], serde_json::json!({ "value": " " }));
+        assert_eq!(
+            result["lines"][0]["words"][1],
+            serde_json::json!({ "value": " " })
+        );
         assert_eq!(
             result["lines"][0]["words"][2],
             serde_json::json!({ "start": 1.8, "end": 2.0, "value": "été" })
@@ -5255,14 +5410,21 @@ mod tests {
     #[tokio::test]
     async fn offline_scrobble_queue_enqueues_and_deduplicates() {
         use super::{read_pending_scrobbles, write_pending_scrobbles, PendingScrobble};
-        let test_dir = std::env::temp_dir().join(format!("splynt-test-scrobble-{}", rand::random::<u64>()));
+        let test_dir =
+            std::env::temp_dir().join(format!("splynt-test-scrobble-{}", rand::random::<u64>()));
         let path = test_dir.join("test_scope.json");
         let initial = read_pending_scrobbles(&path).await;
         assert!(initial.is_empty());
 
         let mut scrobbles = vec![
-            PendingScrobble { track_id: "s2".to_string(), played_at: 2000 },
-            PendingScrobble { track_id: "s1".to_string(), played_at: 1000 },
+            PendingScrobble {
+                track_id: "s2".to_string(),
+                played_at: 2000,
+            },
+            PendingScrobble {
+                track_id: "s1".to_string(),
+                played_at: 1000,
+            },
         ];
         scrobbles.sort_by_key(|e| e.played_at);
         write_pending_scrobbles(&path, &scrobbles).await.unwrap();
@@ -5272,7 +5434,9 @@ mod tests {
         assert_eq!(read[0].track_id, "s1");
         assert_eq!(read[1].track_id, "s2");
 
-        let is_dup = read.iter().any(|e| e.track_id == "s1" && (e.played_at - 1500).abs() < 2000);
+        let is_dup = read
+            .iter()
+            .any(|e| e.track_id == "s1" && (e.played_at - 1500).abs() < 2000);
         assert!(is_dup);
 
         let submitted = vec![read[0].clone()];
@@ -5296,8 +5460,13 @@ mod tests {
 
     #[tokio::test]
     async fn offline_scrobble_queue_enforces_cap() {
-        use super::{read_pending_scrobbles, write_pending_scrobbles, PendingScrobble, MAX_QUEUED_SCROBBLES};
-        let test_dir = std::env::temp_dir().join(format!("splynt-test-scrobble-cap-{}", rand::random::<u64>()));
+        use super::{
+            read_pending_scrobbles, write_pending_scrobbles, PendingScrobble, MAX_QUEUED_SCROBBLES,
+        };
+        let test_dir = std::env::temp_dir().join(format!(
+            "splynt-test-scrobble-cap-{}",
+            rand::random::<u64>()
+        ));
         let path = test_dir.join("cap_test.json");
         let mut entries = Vec::new();
         for i in 0..2005 {
@@ -5335,7 +5504,10 @@ mod tests {
         }"#;
         let song: SongSummary = serde_json::from_str(json).unwrap();
         assert_eq!(song.artist, "Daft Punk feat. Romanthony");
-        assert_eq!(song.display_artist.as_deref(), Some("Daft Punk feat. Romanthony"));
+        assert_eq!(
+            song.display_artist.as_deref(),
+            Some("Daft Punk feat. Romanthony")
+        );
         let credits = song.artists.as_ref().expect("should have artists");
         assert_eq!(credits.len(), 2);
         assert_eq!(credits[0].id.as_deref(), Some("dp-id"));
@@ -5344,8 +5516,14 @@ mod tests {
         assert_eq!(credits[1].name, "Romanthony");
 
         let serialized = serde_json::to_value(&song).unwrap();
-        assert_eq!(serialized.get("displayArtist").unwrap().as_str().unwrap(), "Daft Punk feat. Romanthony");
-        assert_eq!(serialized.get("artists").unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(
+            serialized.get("displayArtist").unwrap().as_str().unwrap(),
+            "Daft Punk feat. Romanthony"
+        );
+        assert_eq!(
+            serialized.get("artists").unwrap().as_array().unwrap().len(),
+            2
+        );
 
         let album_json = r#"{
             "id": "album-1",
@@ -5373,7 +5551,10 @@ mod tests {
         }"#;
         let album: AlbumSummary = serde_json::from_str(json).unwrap();
         assert_eq!(album.title, "Discovery");
-        assert_eq!(album.release_types.as_deref(), Some(&["Album".to_string(), "Compilation".to_string()][..]));
+        assert_eq!(
+            album.release_types.as_deref(),
+            Some(&["Album".to_string(), "Compilation".to_string()][..])
+        );
         assert_eq!(album.is_compilation, Some(true));
 
         let serialized = serde_json::to_value(&album).unwrap();
@@ -5381,13 +5562,16 @@ mod tests {
             serialized.get("releaseTypes").unwrap(),
             &serde_json::json!(["Album", "Compilation"])
         );
-        assert_eq!(serialized.get("isCompilation").unwrap(), &serde_json::json!(true));
+        assert_eq!(
+            serialized.get("isCompilation").unwrap(),
+            &serde_json::json!(true)
+        );
     }
 
     #[test]
     fn playlist_models_and_update_params_support_comment_and_public() {
-        use crate::models::{PlaylistDetail, PlaylistSummary};
         use super::build_update_playlist_params;
+        use crate::models::{PlaylistDetail, PlaylistSummary};
 
         // Deserialization with comment and public
         let json = r#"{"id":"p1","name":"Roadtrip","comment":"Songs for driving","public":true,"entry":[]}"#;
@@ -5406,13 +5590,9 @@ mod tests {
         );
 
         // Param building for all fields
-        let params = build_update_playlist_params(
-            "p1",
-            Some("New Title"),
-            Some("New Comment"),
-            Some(false),
-        )
-        .unwrap();
+        let params =
+            build_update_playlist_params("p1", Some("New Title"), Some("New Comment"), Some(false))
+                .unwrap();
         assert_eq!(
             params,
             vec![
@@ -5449,7 +5629,11 @@ mod tests {
             }
         }"#;
         let envelope: Envelope = serde_json::from_str(body).unwrap();
-        let genres = envelope.response.genres.expect("genres must be present").genre;
+        let genres = envelope
+            .response
+            .genres
+            .expect("genres must be present")
+            .genre;
         assert_eq!(genres.len(), 3);
         assert_eq!(genres[0].name, "Rock");
         assert_eq!(genres[0].song_count, 1500);
@@ -5472,7 +5656,11 @@ mod tests {
             }
         }"#;
         let envelope: Envelope = serde_json::from_str(body).unwrap();
-        let albums = envelope.response.album_list2.expect("albumList2 must be present").album;
+        let albums = envelope
+            .response
+            .album_list2
+            .expect("albumList2 must be present")
+            .album;
         assert_eq!(albums.len(), 2);
         assert_eq!(albums[0].title, "Back in Black");
         assert_eq!(albums[0].year, Some(1980));
@@ -5492,8 +5680,7 @@ mod tests {
             serde_json::from_str(r#"{"id":"s2","title":"Song 2","rating":3}"#).unwrap();
         assert_eq!(with_rating_alias.user_rating, Some(3));
 
-        let unrated: SongSummary =
-            serde_json::from_str(r#"{"id":"s3","title":"Song 3"}"#).unwrap();
+        let unrated: SongSummary = serde_json::from_str(r#"{"id":"s3","title":"Song 3"}"#).unwrap();
         assert_eq!(unrated.user_rating, None);
     }
 
@@ -5502,7 +5689,10 @@ mod tests {
         use super::validate_rating_params;
 
         assert_eq!(validate_rating_params("song-1", 5).unwrap(), Some("song-1"));
-        assert_eq!(validate_rating_params("  song-1  ", 0).unwrap(), Some("song-1"));
+        assert_eq!(
+            validate_rating_params("  song-1  ", 0).unwrap(),
+            Some("song-1")
+        );
         assert_eq!(validate_rating_params("ext-proxy-123", 4).unwrap(), None);
 
         assert!(validate_rating_params("song-1", 6).is_err());

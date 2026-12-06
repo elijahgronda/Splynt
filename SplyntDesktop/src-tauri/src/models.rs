@@ -136,7 +136,6 @@ pub(crate) struct SongSummary {
     pub(crate) user_rating: Option<u32>,
 }
 
-
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct SongGenre {
     pub(crate) name: String,
@@ -192,7 +191,10 @@ impl ReplayGain {
             tags.track_peak,
             tags.album_peak,
         ];
-        present.into_iter().any(|field| field.is_some()).then_some(tags)
+        present
+            .into_iter()
+            .any(|field| field.is_some())
+            .then_some(tags)
     }
 }
 

@@ -472,21 +472,20 @@ impl Worker {
                 .then_with(|| a.id.cmp(&b.id))
         });
         self.devices.truncate(32);
-        if changed
+        if (changed
             || count != self.devices.len()
-            || now - self.checkpoints.get(&e.peer_id).copied().unwrap_or(0.0) >= 3600.0
+            || now - self.checkpoints.get(&e.peer_id).copied().unwrap_or(0.0) >= 3600.0)
+            && self.save(&scope)
         {
-            if self.save(&scope) {
-                self.checkpoints.insert(e.peer_id, now);
-                event(
-                    if previous.is_none() {
-                        "connect_known_learned"
-                    } else {
-                        "connect_known_refreshed"
-                    },
-                    1,
-                );
-            }
+            self.checkpoints.insert(e.peer_id, now);
+            event(
+                if previous.is_none() {
+                    "connect_known_learned"
+                } else {
+                    "connect_known_refreshed"
+                },
+                1,
+            );
         }
     }
 }

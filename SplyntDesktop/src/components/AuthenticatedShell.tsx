@@ -1162,6 +1162,10 @@ export function AuthenticatedShell({ appearance, initialToast, library, onConnec
   // The native menu owns no behaviour of its own: it forwards to the same
   // handlers the keyboard and the player bar use.
   useEffect(() => {
+    // `navigate` changes on every navigation, so this re-subscribes often. A
+    // listener that resolves after cleanup must remove itself, or the menu
+    // fires twice.
+    let active = true;
     let dispose: (() => void) | undefined;
     void listen<string>("menu-command", ({ payload }) => {
       const controller = transportRef.current;
@@ -1177,8 +1181,8 @@ export function AuthenticatedShell({ appearance, initialToast, library, onConnec
       else if (payload === "devices") openPanel("connect");
       else if (payload === "fullplayer") setFullPlayer((value) => Boolean(controller.current) && !value);
       else if (payload === "shortcuts") setShortcutsOpen(true);
-    }).then((unlisten) => { dispose = unlisten; }).catch(() => undefined);
-    return () => dispose?.();
+    }).then((unlisten) => { if (active) dispose = unlisten; else unlisten(); }).catch(() => undefined);
+    return () => { active = false; dispose?.(); };
   }, [navigate, openPanel]);
 
   const applyHandoff = useCallback(async (handoff: NonNullable<ConnectCommand["handoff"]>, label = "Splynt Connect", startAt?: number) => {

@@ -22,7 +22,61 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
-### Unreleased
+### 1.3.0, 2026-12-04
+
+A big one. Most of what was iPhone-only is on desktop now, and the CPU leak
+from Discord is fixed.
+
+Fixes:
+
+- Fixed CPU use climbing the longer the app stayed open. Every connection from
+  another Splynt device could keep a whole CPU core busy, and after a server
+  address change the other devices reconnected every few seconds, so it kept
+  piling up. Thanks for the report!
+- A device signed in with a different server address gets retried once a
+  minute now instead of every three seconds, and its connection gets closed
+  instead of left open.
+- When playback stalls, the song reloads at the same spot instead of sitting
+  at 0:00, and "Playback was blocked" shows up a lot less.
+- Dragging in the queue reaches the very first and last spots.
+- Lyrics on a phone controlling the desktop stay in sync.
+- Splynt Connect checks on other devices less often while nothing's playing,
+  and the lyric index stops rewriting its file over and over.
+- The equalizer has a note about Bluetooth. On a Mac with Bluetooth
+  headphones it can make the speed and pitch wobble, and turning it off fixes
+  that.
+
+New stuff:
+
+- Sleep timer, including "end of track". It's in the full player menu and the
+  playing song's right-click menu, Alt+Shift+T works too, and a moon shows in
+  the player bar while it's running.
+- ReplayGain volume leveling, by track or by album.
+- 1 to 5 star ratings and a dislike in the right-click menu.
+- AudioMuse! Make a playlist from a prompt, or a journey between two songs.
+- A server can have more than one address, like one for home and one for
+  away, and Splynt switches to whichever one answers.
+- Accent colors and a photo background with blur and brightness.
+- Word-by-word lyrics for songs that have word timings.
+- Empty search shows genres and decades to browse.
+- Artist pages split into Albums, EPs and Singles, and Compilations.
+- Songs with more than one artist link to each artist.
+- Playlists: edit the description, make it public or private, upload a custom
+  cover, get a warning before adding a song that's already in it, and get
+  suggested songs at the bottom.
+- Reshuffle in the queue. Songs added by hand stay where they are.
+- A signal path sheet with the format, bitrate, bit depth, sample rate and
+  whether it's transcoded, plus a stream quality switch.
+- Stats has a 24-hour listening clock and pages for each artist and album.
+- Start a library scan from Settings and watch it finish.
+- Scrobbles that fail while offline get saved and sent once the server's back.
+- Albums with more than one disc show where each disc starts.
+- Shuffle belongs to each album and playlist, like on the iPhone.
+- The queue and lyrics panel stays docked at every window size, and Home
+  shelves have arrows and Show all.
+
+Also in this one:
+
 
 - Playback stops rewriting its recovery queue while idle and saves the playhead when paused.
 - Library ordering stays cached during playback and updates when the library, sort, pins or recent items change.
