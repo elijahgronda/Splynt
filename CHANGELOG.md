@@ -26,6 +26,19 @@ First version of Splynt in the terminal!!
 
 - Playback stops rewriting its recovery queue while idle and saves the playhead when paused.
 - Library ordering stays cached during playback and updates when the library, sort, pins or recent items change.
+- The Devices panel is one plain row per device now, with square cover art and the controls right next to the song.
+- Settings is laid out like the iPhone app: Account and server first, then Listening, Downloads and offline, Look and feel, Library, and About and help. There's a search box and jump links at the top.
+- Switch between saved servers right from Settings, with a checkmark on the one you're using. Each server has its own page where you can rename it, change its sign-in or remove it.
+- Signing out keeps your server saved. Removing a server tells you how much storage it frees and deletes its downloads.
+- The sign-in screen lists your saved servers first. Advanced has the self-signed certificate option and custom headers for a login gate, and an unencrypted http:// address gets a warning.
+- Connection errors say what went wrong in plain words instead of a raw network error.
+- When this computer is controlling another device, Add to queue and starting something only say they worked once that device confirms it, and say so when it doesn't.
+- The queue of a phone you're controlling shows up even when it's playing a song this computer can't look up.
+- No more logo in the top bar, and no empty gap above Your Library.
+- Album and playlist pages don't show two play buttons while scrolling. The small one appears once the big one scrolls away.
+- Albums, playlists and artists you've opened before show up instantly and refresh in the background.
+- Save queue as playlist moved into the queue's ⋯ menu.
+- Right-click menus match Spotify: no Play or Open, albums have Go to artist, artists have Go to artist radio.
 
 ### 1.2.0, 2026-10-06
 

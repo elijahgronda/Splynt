@@ -72,3 +72,112 @@ export function dedupeAlbums(albums: AlbumSummary[]) {
 export function dedupeArtists(artists: ArtistSummary[]) {
   return preferNative(artists, (artist) => normalize(artist.name));
 }
+
+export type PrimaryReleaseType = "album" | "ep" | "single" | "release";
+
+export type ReleaseClassification = {
+  primaryType: PrimaryReleaseType;
+  descriptors: string[];
+  isCompilation: boolean;
+};
+
+export function releaseClassification(album: Pick<AlbumSummary, "title" | "releaseTypes" | "isCompilation">): ReleaseClassification {
+  const raw = album.releaseTypes ?? [];
+  const normalized = raw.map((t) => t.trim().toLowerCase());
+  let primary: PrimaryReleaseType;
+  if (normalized.includes("album")) {
+    primary = "album";
+  } else if (normalized.includes("ep") || normalized.includes("extended play")) {
+    primary = "ep";
+  } else if (normalized.includes("single")) {
+    primary = "single";
+  } else {
+    const lowerTitle = (album.title ?? "").trim().toLowerCase();
+    if (lowerTitle.endsWith(" - single") || lowerTitle.endsWith(" (single)")) {
+      primary = "single";
+    } else if (lowerTitle.endsWith(" - ep") || lowerTitle.endsWith(" (ep)")) {
+      primary = "ep";
+    } else {
+      primary = "release";
+    }
+  }
+
+  const descriptors: string[] = [];
+  const add = (val: string) => {
+    if (!descriptors.includes(val)) descriptors.push(val);
+  };
+
+  for (let i = 0; i < normalized.length; i++) {
+    const tag = normalized[i];
+    switch (tag) {
+      case "album":
+      case "ep":
+      case "extended play":
+      case "single":
+        break;
+      case "live":
+      case "live album":
+      case "concert":
+        add("Live");
+        break;
+      case "compilation":
+      case "compilations":
+        add("Compilation");
+        break;
+      case "remix":
+      case "remixes":
+      case "remixed":
+        add("Remix");
+        break;
+      case "soundtrack":
+      case "soundtracks":
+      case "score":
+        add("Soundtrack");
+        break;
+      default: {
+        const val = raw[i].trim();
+        if (val) add(val);
+      }
+    }
+  }
+
+  if (album.isCompilation) {
+    add("Compilation");
+  }
+
+  const isCompilation = descriptors.includes("Compilation") || Boolean(album.isCompilation);
+
+  return {
+    primaryType: primary,
+    descriptors,
+    isCompilation,
+  };
+}
+
+export type ArtistDiscographySections = {
+  albums: AlbumSummary[];
+  singles: AlbumSummary[];
+  compilations: AlbumSummary[];
+};
+
+export function splitArtistDiscography(albums: AlbumSummary[]): ArtistDiscographySections {
+  const result: ArtistDiscographySections = {
+    albums: [],
+    singles: [],
+    compilations: [],
+  };
+
+  for (const album of albums) {
+    const classification = releaseClassification(album);
+    if (classification.isCompilation) {
+      result.compilations.push(album);
+    } else if (classification.primaryType === "single" || classification.primaryType === "ep") {
+      result.singles.push(album);
+    } else {
+      result.albums.push(album);
+    }
+  }
+
+  return result;
+}
+

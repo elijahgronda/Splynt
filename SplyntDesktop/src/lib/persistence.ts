@@ -112,6 +112,23 @@ export function cacheLibraryOverview(library: ConnectedLibrary, overview: Librar
   updateProfile(library, (current) => ({ ...current, overview: boundedOverview(overview), savedAt: Date.now() }));
 }
 
+export function cachePlaylistCover(library: ConnectedLibrary, id: string, coverArt: string) {
+  updateProfile(library, (current) => {
+    const overview = current.overview;
+    const key = `playlist:${id}`;
+    const detail = current.details?.[key];
+    return {
+      ...current,
+      overview: overview && {
+        ...overview,
+        playlists: overview.playlists.map((playlist) => playlist.id === id ? { ...playlist, coverArt } : playlist),
+      },
+      details: detail ? { ...current.details, [key]: { ...detail, coverArt } } : current.details,
+      savedAt: Date.now(),
+    };
+  });
+}
+
 /// Best effort, and never throws. A failure here used to propagate into the
 /// caller's catch and be reported as "this page could not be opened", which was
 /// wrong twice over: the page had already loaded, and the real fault was in

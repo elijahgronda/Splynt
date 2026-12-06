@@ -3963,6 +3963,7 @@ dependencies = [
  "axum",
  "futures-util",
  "hostname",
+ "if-addrs",
  "keyring",
  "local-ip-address",
  "md5",

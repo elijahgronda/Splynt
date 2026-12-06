@@ -1,24 +1,21 @@
-import { ChevronRight, Coffee, Disc3, Download, HardDrive, Heart, LayoutGrid, List, LoaderCircle, MoreHorizontal, Pause, Play, Radio, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { ArrowLeft, Calendar, ChevronRight, Disc3, Download, HardDrive, Heart, LayoutGrid, List, LoaderCircle, MoreHorizontal, Music2, Pause, Play, Radio, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type {
-  LyricsIndexStatus, LyricsMatch,
-  AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, ConnectedLibrary, ContextPanelMode,
+  LyricsMatch,
+  AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, ConnectedLibrary,
   DesktopRoute, HomeOverview, HomeShortcut, JumpBackInItem, LibraryOverview, PlaylistDetail,
   PlaylistSummary, RadioResult, SearchResults, SongSummary,
 } from "../types";
 import { AlbumCard, ArtistCard, formatLongDuration, LikeGlyph, PlaylistCard, TrackTable } from "./Catalog";
+import { Shelf } from "./Shelf";
 import { MediaArtwork } from "./MediaArtwork";
-import { SmoothRange } from "./RangeSlider";
-import { EqualizerPanel } from "./EqualizerPanel";
 import { useArtworkColor } from "../hooks/useArtworkColor";
+import { resolveArtistCredits } from "../lib/artistCredits";
+import { splitArtistDiscography } from "../lib/externalSource";
+import { homeRowLabels, type HomeRow } from "../lib/settings";
 import type { DownloadsController } from "../hooks/useDownloads";
-import {
-  audioFormats, effectiveStreamQuality, homeRowLabels, homeRows, lyricsSources, lyricsTextSizes, qualityTiers, tierDetail,
-  tierLabel, transcodes, type AudioFormat, type DesktopSettings, type HomeRow, type QualityTier,
-} from "../lib/settings";
-import { offlineCacheDegraded } from "../lib/persistence";
 
 export const searchFilters = ["all", "songs", "lyrics", "artists", "albums", "playlists"] as const;
 export type SearchFilter = (typeof searchFilters)[number];
@@ -57,12 +54,13 @@ export function PageHeading({ eyebrow, title, subtitle }: { eyebrow?: string; ti
 /// The shared Spotify collection layout: a header tinted from the cover, a wash
 /// that keeps fading behind the action row and track list, and a compact
 /// play-and-title strip that pins to the top once the header scrolls away.
-function CollectionPage({ actions, art, children, color, compact, meta, onPlay, playing, title, type }: {
+function CollectionPage({ actions, art, children, color, compact, description, meta, onPlay, playing, title, type }: {
   actions: ReactNode;
   art: ReactNode;
   children: ReactNode;
   color?: string;
   compact: boolean;
+  description?: ReactNode;
   meta: ReactNode;
   onPlay?: () => void;
   playing: boolean;
@@ -81,6 +79,7 @@ function CollectionPage({ actions, art, children, color, compact, meta, onPlay, 
         <div className="collection-header__copy">
           <p className="collection-header__type">{type}</p>
           <h1 className={title.length > 28 ? "collection-header__title collection-header__title--long" : "collection-header__title"}>{title}</h1>
+          {description && <p className="collection-header__description">{description}</p>}
           <div className="collection-header__meta">{meta}</div>
         </div>
       </header>
@@ -138,6 +137,86 @@ export function HomeView({ cardMenu, data, error, hiddenRows, jumpBackIn, likedA
   const leadingRecentAlbums = new Set(data.recent.slice(0, 8).map((album) => album.id));
   const distinctJumpBackIn = jumpBackIn.filter((item) => item.kind !== "album" || !leadingRecentAlbums.has(item.id));
   const jumpBackInVisible = visibleRows.includes("jumpBackIn") && distinctJumpBackIn.length > 0;
+
+  const [expandedShelfKey, setExpandedShelfKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!expandedShelfKey) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpandedShelfKey(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expandedShelfKey]);
+
+  if (expandedShelfKey === "jumpBackIn" && distinctJumpBackIn.length > 0) {
+    return (
+      <div className="shelf-expanded">
+        <div className="shelf-expanded__header">
+          <button
+            aria-label="Back to Home"
+            className="shelf-expanded__back"
+            onClick={() => setExpandedShelfKey(null)}
+            type="button"
+          >
+            <ArrowLeft size={18} />
+            <span>Back</span>
+          </button>
+          <h2>{homeRowLabels.jumpBackIn}</h2>
+        </div>
+        <div className="catalog-grid">
+          {distinctJumpBackIn.map((item) => (
+            <article className={`catalog-card${item.kind === "artist" ? " catalog-card--artist" : ""}`} key={`${item.kind}:${item.id}`}>
+              <button className="catalog-card__body" onClick={() => onOpenJumpBackIn(item)} type="button">
+                <MediaArtwork alt="" coverArt={item.coverArt} fallback={item.kind} shape={item.kind === "artist" ? "circle" : "square"} />
+                <strong title={item.title}>{item.title}</strong><span title={item.subtitle}>{item.subtitle}</span>
+              </button>
+            </article>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (expandedShelfKey) {
+    for (const row of visibleRows) {
+      if (row === "jumpBackIn") continue;
+      for (const [name, albums] of named[row]) {
+        if (`${row}:${name}` === expandedShelfKey || name === expandedShelfKey) {
+          if (albums.length > 0) {
+            return (
+              <div className="shelf-expanded">
+                <div className="shelf-expanded__header">
+                  <button
+                    aria-label="Back to Home"
+                    className="shelf-expanded__back"
+                    onClick={() => setExpandedShelfKey(null)}
+                    type="button"
+                  >
+                    <ArrowLeft size={18} />
+                    <span>Back</span>
+                  </button>
+                  <h2>{name}</h2>
+                </div>
+                <div className="catalog-grid">
+                  {albums.map((album) => (
+                    <AlbumCard
+                      album={album}
+                      key={`${name}-${album.id}`}
+                      onMenu={(event) => cardMenu.album(album, event)}
+                      onOpen={onOpen}
+                      onPlay={onPlay}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          }
+        }
+      }
+    }
+  }
+
   return <>
     {shortcuts.length > 0 && <div aria-label="Quick access" className="home-quick-grid">{shortcuts.map((item) => <article key={`${item.kind}:${item.id}`}>
       <button aria-label={`Open ${item.title}`} className="home-quick-grid__open" onClick={() => onOpenShortcut(item)} type="button">
@@ -148,13 +227,39 @@ export function HomeView({ cardMenu, data, error, hiddenRows, jumpBackIn, likedA
     </article>)}</div>}
     {error && <RetryState message={error} onRetry={onRetry} />}
     {visibleRows.map((row) => row === "jumpBackIn"
-      ? distinctJumpBackIn.length > 0 && <section className="catalog-shelf" key={row}><h2>{homeRowLabels.jumpBackIn}</h2><div className="catalog-row">{distinctJumpBackIn.map((item) => <article className={`catalog-card${item.kind === "artist" ? " catalog-card--artist" : ""}`} key={`${item.kind}:${item.id}`}>
-        <button className="catalog-card__body" onClick={() => onOpenJumpBackIn(item)} type="button">
-          <MediaArtwork alt="" coverArt={item.coverArt} fallback={item.kind} shape={item.kind === "artist" ? "circle" : "square"} />
-          <strong title={item.title}>{item.title}</strong><span title={item.subtitle}>{item.subtitle}</span>
-        </button>
-      </article>)}</div></section>
-      : named[row].map(([name, albums]) => albums.length > 0 && <section className="catalog-shelf" key={`${row}:${name}`}><h2>{name}</h2><div className="catalog-row">{albums.map((album) => <AlbumCard album={album} key={`${name}-${album.id}`} onMenu={(event) => cardMenu.album(album, event)} onOpen={onOpen} onPlay={onPlay} />)}</div></section>))}
+      ? distinctJumpBackIn.length > 0 && (
+          <Shelf
+            key={row}
+            onShowAll={() => setExpandedShelfKey("jumpBackIn")}
+            title={homeRowLabels.jumpBackIn}
+          >
+            {distinctJumpBackIn.map((item) => (
+              <article className={`catalog-card${item.kind === "artist" ? " catalog-card--artist" : ""}`} key={`${item.kind}:${item.id}`}>
+                <button className="catalog-card__body" onClick={() => onOpenJumpBackIn(item)} type="button">
+                  <MediaArtwork alt="" coverArt={item.coverArt} fallback={item.kind} shape={item.kind === "artist" ? "circle" : "square"} />
+                  <strong title={item.title}>{item.title}</strong><span title={item.subtitle}>{item.subtitle}</span>
+                </button>
+              </article>
+            ))}
+          </Shelf>
+        )
+      : named[row].map(([name, albums]) => albums.length > 0 && (
+          <Shelf
+            key={`${row}:${name}`}
+            onShowAll={() => setExpandedShelfKey(`${row}:${name}`)}
+            title={name}
+          >
+            {albums.map((album) => (
+              <AlbumCard
+                album={album}
+                key={`${name}-${album.id}`}
+                onMenu={(event) => cardMenu.album(album, event)}
+                onOpen={onOpen}
+                onPlay={onPlay}
+              />
+            ))}
+          </Shelf>
+        )))}
     {!error && !shortcuts.length && !jumpBackInVisible && shelves.every(([, albums]) => albums.length === 0) && <EmptyState title="Nothing to show on Home" body="Add music to the connected server, or turn a shelf back on in Settings." />}
   </>;
 }
@@ -199,15 +304,115 @@ function LyricsMatches({ matches, onPlay }: { matches: LyricsMatch[]; onPlay: (s
   );
 }
 
-export function SearchView({ cardMenu, data, filter, hasResults, home, isLoading, lyrics, onFilter, onOpenAlbum, onOpenAlbumById, onOpenArtist, onOpenArtistById, onOpenPlaylist, onPlayAlbum, onPlayArtist, onPlayLyric, onPlayPlaylist, onPlaySongs, playlists, query, songs }: {
+const BROWSE_TILE_COLORS = [
+  "linear-gradient(135deg, #e13300 0%, #741700 100%)",
+  "linear-gradient(135deg, #1e3264 0%, #0d1838 100%)",
+  "linear-gradient(135deg, #8d67ab 0%, #48315a 100%)",
+  "linear-gradient(135deg, #e8115b 0%, #800a33 100%)",
+  "linear-gradient(135deg, #148a08 0%, #0a4604 100%)",
+  "linear-gradient(135deg, #503750 0%, #2b1d2b 100%)",
+  "linear-gradient(135deg, #006450 0%, #003328 100%)",
+  "linear-gradient(135deg, #af2896 0%, #5d1450 100%)",
+  "linear-gradient(135deg, #537aa1 0%, #293f54 100%)",
+  "linear-gradient(135deg, #b06239 0%, #5d311a 100%)",
+];
+
+function tileBackground(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash << 5) - hash + key.charCodeAt(i);
+    hash |= 0;
+  }
+  const index = Math.abs(hash) % BROWSE_TILE_COLORS.length;
+  return BROWSE_TILE_COLORS[index];
+}
+
+type SelectedBrowseCategory =
+  | { kind: "genre"; name: string; label: string; albums: AlbumSummary[] }
+  | { kind: "decade"; decade: number; label: string; fromYear: number; toYear: number; albums: AlbumSummary[] };
+
+function BrowseTile({
+  ariaLabel,
+  coverArt,
+  fallbackIcon,
+  onClick,
+  subtitle,
+  title,
+}: {
+  ariaLabel: string;
+  coverArt?: string;
+  fallbackIcon?: ReactNode;
+  onClick: () => void;
+  subtitle?: string;
+  title: string;
+}) {
+  const bg = tileBackground(title);
+  return (
+    <button
+      aria-label={ariaLabel}
+      className="browse-tile"
+      onClick={onClick}
+      style={{ background: bg }}
+      type="button"
+    >
+      <div className="browse-tile__header">
+        <strong>{title}</strong>
+        {subtitle && <small>{subtitle}</small>}
+      </div>
+      <div className="browse-tile__art-wrapper">
+        {coverArt ? (
+          <MediaArtwork alt="" className="browse-tile__art" coverArt={coverArt} />
+        ) : (
+          <span className="browse-tile__fallback">{fallbackIcon}</span>
+        )}
+      </div>
+    </button>
+  );
+}
+
+export function SearchView({
+  albums = [],
+  cardMenu,
+  data,
+  filter,
+  hasResults,
+  home,
+  isLoading,
+  lyrics,
+  onFilter,
+  onOpenAlbum,
+  onOpenAlbumById,
+  onOpenArtist,
+  onOpenArtistById,
+  onOpenPlaylist,
+  onPlayAlbum,
+  onPlayArtist,
+  onPlayLyric,
+  onPlayPlaylist,
+  onPlaySongs,
+  onSelectQuery,
+  playlists,
+  query,
+  songs,
+}: {
+  albums?: AlbumSummary[];
   lyrics: LyricsMatch[]; onPlayLyric: (song: SongSummary) => void;
   filter: SearchFilter; onFilter: (filter: SearchFilter) => void;
   cardMenu: CardMenu; data: SearchResults; hasResults: boolean; home: HomeOverview; isLoading: boolean;
   onOpenAlbum: (album: AlbumSummary) => void; onOpenArtist: (artist: ArtistSummary) => void; onOpenPlaylist: (playlist: PlaylistSummary) => void;
   onOpenAlbumById: (id: string) => void; onOpenArtistById: (id: string) => void;
   onPlayAlbum: (album: AlbumSummary) => void; onPlayArtist: (artist: ArtistSummary) => void; onPlayPlaylist: (playlist: PlaylistSummary) => void; onPlaySongs: (songs: SongSummary[], index: number) => void;
+  onSelectQuery?: (query: string) => void;
   playlists: PlaylistSummary[]; query: string; songs: SongListHandlers;
 }) {
+  const [selectedCategory, setSelectedCategory] = useState<SelectedBrowseCategory | null>(null);
+
+  useEffect(() => {
+    if (query.trim()) {
+      setSelectedCategory(null);
+    }
+  }, [query]);
+
   useEffect(() => {
     const move = (event: KeyboardEvent) => {
       if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-search-result]")) return;
@@ -221,12 +426,232 @@ export function SearchView({ cardMenu, data, filter, hasResults, home, isLoading
     window.addEventListener("keydown", move);
     return () => window.removeEventListener("keydown", move);
   }, []);
+
+  const allKnownAlbums = useMemo(() => {
+    const list = [...(albums ?? [])];
+    const seen = new Set(list.map((a) => a.id));
+    const addIfNew = (album: AlbumSummary) => {
+      if (!seen.has(album.id)) {
+        seen.add(album.id);
+        list.push(album);
+      }
+    };
+    home.newest.forEach(addIfNew);
+    home.recent.forEach(addIfNew);
+    home.frequent.forEach(addIfNew);
+    home.random.forEach(addIfNew);
+    (home.genres ?? []).forEach((shelf) => shelf.albums.forEach(addIfNew));
+    return list;
+  }, [albums, home]);
+
+  const browseGenres = useMemo(() => {
+    const result: Array<{ name: string; subtitle?: string; coverArt?: string; albums: AlbumSummary[] }> = [];
+    const seenNames = new Set<string>();
+
+    for (const shelf of home.genres ?? []) {
+      if (!shelf.name || seenNames.has(shelf.name.toLowerCase())) continue;
+      seenNames.add(shelf.name.toLowerCase());
+      result.push({
+        name: shelf.name,
+        subtitle: `${shelf.albums.length} album${shelf.albums.length === 1 ? "" : "s"}`,
+        coverArt: shelf.albums[0]?.coverArt,
+        albums: shelf.albums,
+      });
+    }
+
+    return result;
+  }, [home.genres]);
+
+  const browseDecades = useMemo(() => {
+    const buckets = new Map<number, AlbumSummary[]>();
+    for (const alb of allKnownAlbums) {
+      if (alb.year && alb.year >= 1920 && alb.year <= 2099) {
+        const dec = Math.floor(alb.year / 10) * 10;
+        const list = buckets.get(dec) ?? [];
+        list.push(alb);
+        buckets.set(dec, list);
+      }
+    }
+    if (buckets.size > 0) {
+      return Array.from(buckets.entries())
+        .sort(([a], [b]) => b - a)
+        .map(([dec, list]) => ({
+          decade: dec,
+          label: `${dec}s`,
+          fromYear: dec,
+          toYear: dec + 9,
+          subtitle: `${list.length} album${list.length === 1 ? "" : "s"}`,
+          coverArt: list[0]?.coverArt,
+          albums: list,
+        }));
+    }
+    const defaultYears = [2020, 2010, 2000, 1990, 1980, 1970, 1960];
+    return defaultYears.map((dec) => ({
+      decade: dec,
+      label: `${dec}s`,
+      fromYear: dec,
+      toYear: dec + 9,
+      subtitle: `${dec} – ${dec + 9}`,
+      coverArt: undefined,
+      albums: [],
+    }));
+  }, [allKnownAlbums]);
+
+  const handleSelectGenre = (genre: { name: string; albums: AlbumSummary[] }) => {
+    setSelectedCategory({
+      kind: "genre",
+      name: genre.name,
+      label: genre.name,
+      albums: genre.albums,
+    });
+    invoke<AlbumSummary[]>("get_albums_by_genre", { genre: genre.name })
+      .then((serverAlbums) => {
+        if (serverAlbums && serverAlbums.length > 0) {
+          setSelectedCategory((curr) => (curr && curr.kind === "genre" && curr.name === genre.name ? { ...curr, albums: serverAlbums } : curr));
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  const handleSelectDecade = (dec: { decade: number; label: string; fromYear: number; toYear: number; albums: AlbumSummary[] }) => {
+    const localMatches = dec.albums.length > 0
+      ? dec.albums
+      : allKnownAlbums.filter((a) => a.year && a.year >= dec.fromYear && a.year <= dec.toYear);
+
+    setSelectedCategory({
+      kind: "decade",
+      decade: dec.decade,
+      label: dec.label,
+      fromYear: dec.fromYear,
+      toYear: dec.toYear,
+      albums: localMatches,
+    });
+    invoke<AlbumSummary[]>("get_albums_by_decade", { fromYear: dec.fromYear, toYear: dec.toYear })
+      .then((serverAlbums) => {
+        if (serverAlbums && serverAlbums.length > 0) {
+          setSelectedCategory((curr) => (curr && curr.label === dec.label ? { ...curr, albums: serverAlbums } : curr));
+        }
+      })
+      .catch(() => undefined);
+  };
+
   const table = (list: SongSummary[], compact: boolean) => <TrackTable currentId={songs.currentId} isLiked={songs.isLiked} isPlaying={songs.isPlaying} onMenu={songs.onMenu} onOpenAlbum={onOpenAlbumById} onOpenArtist={onOpenArtistById} onPlay={(index) => onPlaySongs(data.songs, index)} onSelect={songs.onSelect} onToggleStar={songs.onToggleStar} selectedIds={songs.selectedIds} showAlbum={!compact} showArtwork showQuality={songs.showQuality && !compact} songs={list} />;
 
   if (!query) {
-    return <>
-      <section className="catalog-shelf"><h2>Browse your library</h2><div className="catalog-grid">{home.random.slice(0, 12).map((album) => <AlbumCard album={album} key={album.id} onMenu={(event) => cardMenu.album(album, event)} onOpen={onOpenAlbum} onPlay={onPlayAlbum} />)}</div></section>
-    </>;
+    if (selectedCategory) {
+      return (
+        <div className="browse-category-view">
+          <div className="browse-category-view__nav">
+            <button
+              aria-label="All categories"
+              className="browse-back-button"
+              onClick={() => setSelectedCategory(null)}
+              type="button"
+            >
+              <ArrowLeft size={16} /> All categories
+            </button>
+            {onSelectQuery && (
+              <button
+                className="browse-search-query-button"
+                onClick={() => onSelectQuery(selectedCategory.kind === "genre" ? selectedCategory.name : selectedCategory.label)}
+                type="button"
+              >
+                Search all &quot;{selectedCategory.label}&quot;
+              </button>
+            )}
+          </div>
+          <div className="browse-category-view__header">
+            <h2>{selectedCategory.label}</h2>
+            <p>
+              {selectedCategory.kind === "decade"
+                ? `Releases from ${selectedCategory.fromYear} to ${selectedCategory.toYear} · ${selectedCategory.albums.length} album${selectedCategory.albums.length === 1 ? "" : "s"}`
+                : `${selectedCategory.albums.length} album${selectedCategory.albums.length === 1 ? "" : "s"}`}
+            </p>
+          </div>
+          {selectedCategory.albums.length > 0 ? (
+            <div className="catalog-grid">
+              {selectedCategory.albums.map((album) => (
+                <AlbumCard
+                  album={album}
+                  key={album.id}
+                  onMenu={(event) => cardMenu.album(album, event)}
+                  onOpen={onOpenAlbum}
+                  onPlay={onPlayAlbum}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              body={`No albums found for ${selectedCategory.label}.`}
+              title="No albums found"
+            />
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <section className="browse-section">
+          <h2>Browse by genre</h2>
+          {browseGenres.length > 0 ? (
+            <div className="browse-grid">
+              {browseGenres.map((genre) => (
+                <BrowseTile
+                  ariaLabel={`Browse ${genre.name}`}
+                  coverArt={genre.coverArt}
+                  fallbackIcon={<Music2 size={36} />}
+                  key={genre.name}
+                  onClick={() => handleSelectGenre(genre)}
+                  subtitle={genre.subtitle}
+                  title={genre.name}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="browse-empty-notice">No genres in your library yet.</p>
+          )}
+        </section>
+
+        <section className="browse-section">
+          <h2>Browse by decade</h2>
+          {browseDecades.length > 0 ? (
+            <div className="browse-grid">
+              {browseDecades.map((dec) => (
+                <BrowseTile
+                  ariaLabel={`Browse ${dec.label}`}
+                  coverArt={dec.coverArt}
+                  fallbackIcon={<Calendar size={36} />}
+                  key={dec.decade}
+                  onClick={() => handleSelectDecade(dec)}
+                  subtitle={dec.subtitle}
+                  title={dec.label}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="browse-empty-notice">No decades found in your library.</p>
+          )}
+        </section>
+
+        {home.random.length > 0 && (
+          <section className="catalog-shelf">
+            <h2>Browse your library</h2>
+            <div className="catalog-grid">
+              {home.random.slice(0, 12).map((album) => (
+                <AlbumCard
+                  album={album}
+                  key={album.id}
+                  onMenu={(event) => cardMenu.album(album, event)}
+                  onOpen={onOpenAlbum}
+                  onPlay={onPlayAlbum}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+      </>
+    );
   }
   const top = pickTopResult(query, data, playlists);
   return <>
@@ -245,9 +670,103 @@ export function SearchView({ cardMenu, data, filter, hasResults, home, isLoading
       return rest.length > 0 && <section className="result-section"><h2>Lyrics matches</h2><LyricsMatches matches={rest} onPlay={onPlayLyric} /></section>;
     })()}
     {!isLoading && filter === "lyrics" && (lyrics.length > 0 ? <section className="result-section"><LyricsMatches matches={lyrics} onPlay={onPlayLyric} /></section> : <EmptyState title="No lyrics match yet" body="Lyrics become searchable as Splynt indexes your server. Settings shows how far it has got." />)}
-    {!isLoading && data.artists.length > 0 && (filter === "all" || filter === "artists") && <section className="catalog-shelf"><h2>Artists</h2><div className={filter === "all" ? "catalog-row" : "catalog-grid"}>{data.artists.map((artist) => <ArtistCard artist={artist} key={artist.id} onMenu={(event) => cardMenu.artist(artist, event)} onOpen={onOpenArtist} />)}</div></section>}
-    {!isLoading && data.albums.length > 0 && (filter === "all" || filter === "albums") && <section className="catalog-shelf"><h2>Albums</h2><div className={filter === "all" ? "catalog-row" : "catalog-grid"}>{data.albums.map((album) => <AlbumCard album={album} key={album.id} onMenu={(event) => cardMenu.album(album, event)} onOpen={onOpenAlbum} onPlay={onPlayAlbum} />)}</div></section>}
-    {!isLoading && playlists.length > 0 && (filter === "all" || filter === "playlists") && <section className="catalog-shelf"><h2>Playlists</h2><div className={filter === "all" ? "catalog-row" : "catalog-grid"}>{playlists.map((playlist) => <PlaylistCard key={playlist.id} onMenu={(event) => cardMenu.playlist(playlist, event)} onOpen={onOpenPlaylist} onPlay={onPlayPlaylist} playlist={playlist} />)}</div></section>}
+    {!isLoading && data.artists.length > 0 && (filter === "all" || filter === "artists") && (
+      filter === "all" ? (
+        <Shelf
+          onShowAll={() => onFilter("artists")}
+          title="Artists"
+        >
+          {data.artists.map((artist) => (
+            <ArtistCard
+              artist={artist}
+              key={artist.id}
+              onMenu={(event) => cardMenu.artist(artist, event)}
+              onOpen={onOpenArtist}
+            />
+          ))}
+        </Shelf>
+      ) : (
+        <section className="catalog-shelf">
+          <h2>Artists</h2>
+          <div className="catalog-grid">
+            {data.artists.map((artist) => (
+              <ArtistCard
+                artist={artist}
+                key={artist.id}
+                onMenu={(event) => cardMenu.artist(artist, event)}
+                onOpen={onOpenArtist}
+              />
+            ))}
+          </div>
+        </section>
+      )
+    )}
+    {!isLoading && data.albums.length > 0 && (filter === "all" || filter === "albums") && (
+      filter === "all" ? (
+        <Shelf
+          onShowAll={() => onFilter("albums")}
+          title="Albums"
+        >
+          {data.albums.map((album) => (
+            <AlbumCard
+              album={album}
+              key={album.id}
+              onMenu={(event) => cardMenu.album(album, event)}
+              onOpen={onOpenAlbum}
+              onPlay={onPlayAlbum}
+            />
+          ))}
+        </Shelf>
+      ) : (
+        <section className="catalog-shelf">
+          <h2>Albums</h2>
+          <div className="catalog-grid">
+            {data.albums.map((album) => (
+              <AlbumCard
+                album={album}
+                key={album.id}
+                onMenu={(event) => cardMenu.album(album, event)}
+                onOpen={onOpenAlbum}
+                onPlay={onPlayAlbum}
+              />
+            ))}
+          </div>
+        </section>
+      )
+    )}
+    {!isLoading && playlists.length > 0 && (filter === "all" || filter === "playlists") && (
+      filter === "all" ? (
+        <Shelf
+          onShowAll={() => onFilter("playlists")}
+          title="Playlists"
+        >
+          {playlists.map((playlist) => (
+            <PlaylistCard
+              key={playlist.id}
+              onMenu={(event) => cardMenu.playlist(playlist, event)}
+              onOpen={onOpenPlaylist}
+              onPlay={onPlayPlaylist}
+              playlist={playlist}
+            />
+          ))}
+        </Shelf>
+      ) : (
+        <section className="catalog-shelf">
+          <h2>Playlists</h2>
+          <div className="catalog-grid">
+            {playlists.map((playlist) => (
+              <PlaylistCard
+                key={playlist.id}
+                onMenu={(event) => cardMenu.playlist(playlist, event)}
+                onOpen={onOpenPlaylist}
+                onPlay={onPlayPlaylist}
+                playlist={playlist}
+              />
+            ))}
+          </div>
+        </section>
+      )
+    )}
   </>;
 }
 
@@ -346,7 +865,7 @@ export function LikedView({ artistName, compactHeader, onPlay, onPlayCollection,
   );
 }
 
-export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, cardMenu, collectionStarred, compactHeader, detail, downloads, isLoading, onDownloadCollection, onEnlarge, onMore, onOpenAlbum, onOpenArtist, onPlay, onPlayAlbum, onPlayArtist, onPlayCollection, onRadio, onRemoveCollection, onReorder, onToggleCollectionStar, onTogglePlayback, onToggleShuffle, ownsPlaylist, route, shuffleArmed, songList }: CollectionControls & {
+export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, cardMenu, collectionStarred, compactHeader, detail, downloads, isLoading, onDownloadCollection, onEnlarge, onMore, onOpenAlbum, onOpenArtist, onPlay, onPlayAlbum, onPlayArtist, onPlayCollection, onRadio, onRemoveCollection, onReorder, onToggleCollectionStar, onTogglePlayback, onToggleShuffle, ownsPlaylist, playlistSuggestions, route, shuffleArmed, songList }: CollectionControls & {
   artistArt?: string;
   artistLikedCount: number;
   onOpenLikedByArtist: (artist: { id: string; name: string }) => void;
@@ -360,18 +879,25 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
   onMore: (event: ReactMouseEvent) => void;
   onOpenAlbum: (id: string) => void;
   onOpenArtist: (id: string) => void;
-  onPlay: (songs: SongSummary[], index: number, label: string) => void;
+  onPlay: (songs: SongSummary[], index: number, label: string, albumId?: string) => void;
   onPlayAlbum: (album: AlbumSummary) => void;
   onPlayArtist: (artist: ArtistDetail) => void;
-  onPlayCollection: (songs: SongSummary[], label: string) => void;
+  onPlayCollection: (songs: SongSummary[], label: string, albumId?: string) => void;
   onRadio: (song: SongSummary) => void;
   onRemoveCollection: (songs: SongSummary[]) => void;
   onReorder: (from: number, to: number) => void;
   onToggleCollectionStar: () => void;
   ownsPlaylist: boolean;
+  playlistSuggestions?: ReactNode;
   route: DesktopRoute;
   songList: SongListHandlers;
 }) {
+  const [discographyFilter, setDiscographyFilter] = useState<"all" | "albums" | "singles" | "compilations">("all");
+  const routeId = "id" in route ? route.id : undefined;
+  useEffect(() => {
+    setDiscographyFilter("all");
+  }, [routeId]);
+
   const color = useArtworkColor(detail?.coverArt);
   // The previous page's detail is still in state for the first render after a
   // navigation; rendering it under the new route's layout reads the wrong shape.
@@ -379,9 +905,10 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
   if (isLoading || stale) return <LoadingState label="Loading from your server" />;
   if (route.kind === "artist" && "albums" in detail) {
     const topSongs = detail.topSongs ?? [];
-    const canPlay = topSongs.length > 0 || detail.albums.length > 0;
+    const canPlay = topSongs.length > 0 || (detail.albums?.length ?? 0) > 0;
     const playing = playsFrom(topSongs, songList.currentId, songList.isPlaying);
     const play = () => playing ? onTogglePlayback() : onPlayArtist(detail);
+    const albumCount = detail.albumCount ?? (detail.albums?.length ?? 0);
     return (
       <CollectionPage
         actions={<>
@@ -393,7 +920,7 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
         art={<button aria-label={`Enlarge ${detail.name} portrait`} className="hero-art-button" onClick={() => onEnlarge(detail.coverArt, `${detail.name} portrait`)} type="button"><MediaArtwork alt={`${detail.name} portrait`} className="collection-header__art collection-header__art--circle" coverArt={detail.coverArt} fallback="artist" shape="circle" /></button>}
         color={color}
         compact={compactHeader}
-        meta={<span>{detail.albumCount ?? detail.albums.length} {(detail.albumCount ?? detail.albums.length) === 1 ? "album" : "albums"} in your library</span>}
+        meta={<span>{albumCount} {albumCount === 1 ? "album" : "albums"} in your library</span>}
         onPlay={canPlay ? play : undefined}
         playing={playing}
         title={detail.name}
@@ -411,7 +938,108 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
         )}
         {topSongs.length > 0 && <section className="result-section"><h2>Popular</h2><TrackTable currentId={songList.currentId} isLiked={songList.isLiked} isPlaying={songList.isPlaying} onMenu={songList.onMenu} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} onPlay={(index) => onPlay(topSongs, index, detail.name)} onSelect={songList.onSelect} onToggleStar={songList.onToggleStar} selectedIds={songList.selectedIds} showAlbum={false} showArtwork songs={topSongs.slice(0, 10)} /></section>}
         {topSongs[0] && <div className="collection-inline-actions"><button className="pill-button" onClick={() => onRadio(topSongs[0])} type="button"><Radio size={15} /> Artist radio</button></div>}
-        <section className="catalog-shelf"><h2>Discography</h2><div className="catalog-grid">{detail.albums.map((album) => <AlbumCard album={album} key={album.id} onMenu={(event) => cardMenu.album(album, event)} onOpen={() => onOpenAlbum(album.id)} onPlay={onPlayAlbum} />)}</div></section>
+        {(() => {
+          const sections = splitArtistDiscography(detail.albums ?? []);
+          const availableCategories = [
+            sections.albums.length > 0,
+            sections.singles.length > 0,
+            sections.compilations.length > 0,
+          ].filter(Boolean).length;
+          return (
+            <>
+              {availableCategories > 1 && (
+                <div className="filter-chips">
+                  <button
+                    aria-pressed={discographyFilter === "all"}
+                    className={discographyFilter === "all" ? "filter-chip filter-chip--active" : "filter-chip"}
+                    onClick={() => setDiscographyFilter("all")}
+                    type="button"
+                  >
+                    All
+                  </button>
+                  {sections.albums.length > 0 && (
+                    <button
+                      aria-pressed={discographyFilter === "albums"}
+                      className={discographyFilter === "albums" ? "filter-chip filter-chip--active" : "filter-chip"}
+                      onClick={() => setDiscographyFilter(discographyFilter === "albums" ? "all" : "albums")}
+                      type="button"
+                    >
+                      Albums
+                    </button>
+                  )}
+                  {sections.singles.length > 0 && (
+                    <button
+                      aria-pressed={discographyFilter === "singles"}
+                      className={discographyFilter === "singles" ? "filter-chip filter-chip--active" : "filter-chip"}
+                      onClick={() => setDiscographyFilter(discographyFilter === "singles" ? "all" : "singles")}
+                      type="button"
+                    >
+                      EPs and Singles
+                    </button>
+                  )}
+                  {sections.compilations.length > 0 && (
+                    <button
+                      aria-pressed={discographyFilter === "compilations"}
+                      className={discographyFilter === "compilations" ? "filter-chip filter-chip--active" : "filter-chip"}
+                      onClick={() => setDiscographyFilter(discographyFilter === "compilations" ? "all" : "compilations")}
+                      type="button"
+                    >
+                      Compilations
+                    </button>
+                  )}
+                </div>
+              )}
+              {(discographyFilter === "all" || discographyFilter === "albums") && sections.albums.length > 0 && (
+                <section className="catalog-shelf">
+                  <h2>Albums</h2>
+                  <div className="catalog-grid">
+                    {sections.albums.map((album) => (
+                      <AlbumCard
+                        album={album}
+                        key={album.id}
+                        onMenu={(event) => cardMenu.album(album, event)}
+                        onOpen={() => onOpenAlbum(album.id)}
+                        onPlay={onPlayAlbum}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+              {(discographyFilter === "all" || discographyFilter === "singles") && sections.singles.length > 0 && (
+                <section className="catalog-shelf">
+                  <h2>EPs and Singles</h2>
+                  <div className="catalog-grid">
+                    {sections.singles.map((album) => (
+                      <AlbumCard
+                        album={album}
+                        key={album.id}
+                        onMenu={(event) => cardMenu.album(album, event)}
+                        onOpen={() => onOpenAlbum(album.id)}
+                        onPlay={onPlayAlbum}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+              {(discographyFilter === "all" || discographyFilter === "compilations") && sections.compilations.length > 0 && (
+                <section className="catalog-shelf">
+                  <h2>Compilations</h2>
+                  <div className="catalog-grid">
+                    {sections.compilations.map((album) => (
+                      <AlbumCard
+                        album={album}
+                        key={album.id}
+                        onMenu={(event) => cardMenu.album(album, event)}
+                        onOpen={() => onOpenAlbum(album.id)}
+                        onPlay={onPlayAlbum}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          );
+        })()}
         {detail.appearances?.length ? <section className="catalog-shelf"><h2>Appears on</h2><div className="catalog-grid">{detail.appearances.map((album) => <AlbumCard album={album} key={album.id} onMenu={(event) => cardMenu.album(album, event)} onOpen={() => onOpenAlbum(album.id)} onPlay={onPlayAlbum} />)}</div></section> : null}
       </CollectionPage>
     );
@@ -425,9 +1053,31 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
   const total = detail.duration ?? detail.songs.reduce((sum, song) => sum + (song.duration ?? 0), 0);
   const length = formatLongDuration(total);
   const playing = playsFrom(detail.songs, songList.currentId, songList.isPlaying);
-  const play = () => playing ? onTogglePlayback() : onPlayCollection(detail.songs, title);
+  const play = () => playing ? onTogglePlayback() : onPlayCollection(detail.songs, title, album?.id);
+  const albumCredits = album ? resolveArtistCredits(album) : [];
   const meta = album ? <>
-    {album.artistId ? <button className="collection-header__byline" onClick={() => onOpenArtist(album.artistId!)} type="button"><MediaArtwork alt="" className="collection-header__avatar" coverArt={artistArt ?? album.coverArt} fallback="artist" shape="circle" /><strong>{album.artist}</strong></button> : <strong>{album.artist}</strong>}
+    {albumCredits.length > 1 ? (
+      <span className="collection-header__byline collection-header__byline--multi">
+        <MediaArtwork alt="" className="collection-header__avatar" coverArt={artistArt ?? album.coverArt} fallback="artist" shape="circle" />
+        {albumCredits.map((c, i) => (
+          <span key={c.id ?? c.name} className="collection-header__artist-item">
+            {i > 0 && <span className="collection-header__separator"> • </span>}
+            {c.id ? (
+              <button className="collection-header__artist-link" onClick={() => onOpenArtist(c.id!)} type="button">
+                <strong>{c.name}</strong>
+              </button>
+            ) : (
+              <strong>{c.name}</strong>
+            )}
+          </span>
+        ))}
+      </span>
+    ) : album.artistId ? (
+      <button className="collection-header__byline" onClick={() => onOpenArtist(album.artistId!)} type="button">
+        <MediaArtwork alt="" className="collection-header__avatar" coverArt={artistArt ?? album.coverArt} fallback="artist" shape="circle" />
+        <strong>{album.artist}</strong>
+      </button>
+    ) : <strong>{album.artist}</strong>}
     {album.year ? <span> • {album.year}</span> : null}
     <span> • {detail.songs.length} {detail.songs.length === 1 ? "song" : "songs"}{length ? `, ${length}` : ""}</span>
   </> : <>
@@ -446,14 +1096,16 @@ export function DetailView({ artistArt, artistLikedCount, onOpenLikedByArtist, c
       art={<button aria-label={`Enlarge ${title} cover`} className="hero-art-button" onClick={() => onEnlarge(detail.coverArt, `${title} cover`)} type="button"><MediaArtwork alt={`${title} cover`} className="collection-header__art" coverArt={detail.coverArt} fallback={isAlbum ? "album" : "playlist"} /></button>}
       color={color}
       compact={compactHeader}
+      description={playlist?.comment}
       meta={meta}
       onPlay={detail.songs.length ? play : undefined}
       playing={playing}
       title={title}
       type={isAlbum ? "Album" : playlist?.public === false ? "Private Playlist" : "Public Playlist"}
     >
-      {detail.songs.length ? <TrackTable currentId={songList.currentId} downloadProgress={downloads.progress} downloadedIds={downloads.downloadedIds} isLiked={songList.isLiked} isPlaying={songList.isPlaying} onMenu={songList.onMenu} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} onPlay={(index) => onPlay(detail.songs, index, title)} onReorder={!isAlbum && ownsPlaylist ? onReorder : undefined} onSelect={songList.onSelect} onToggleStar={songList.onToggleStar} selectedIds={songList.selectedIds} showAlbum={!isAlbum} showDateAdded={!isAlbum} showQuality={songList.showQuality} songs={detail.songs} /> : <EmptyState title={isAlbum ? "This album is empty" : "Let's find something for your playlist"} body={isAlbum ? "The connected server returned no songs." : "Right-click any song and choose Add to playlist."} />}
+      {detail.songs.length ? <TrackTable currentId={songList.currentId} downloadProgress={downloads.progress} downloadedIds={downloads.downloadedIds} isLiked={songList.isLiked} isPlaying={songList.isPlaying} onMenu={songList.onMenu} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} onPlay={(index) => onPlay(detail.songs, index, title, album?.id)} onReorder={!isAlbum && ownsPlaylist ? onReorder : undefined} onSelect={songList.onSelect} onToggleStar={songList.onToggleStar} selectedIds={songList.selectedIds} showAlbum={!isAlbum} showDateAdded={!isAlbum} showDiscDividers={isAlbum} showQuality={songList.showQuality} songs={detail.songs} /> : <EmptyState title={isAlbum ? "This album is empty" : "Let's find something for your playlist"} body={isAlbum ? "The connected server returned no songs." : "Right-click any song and choose Add to playlist."} />}
       {album?.year && detail.songs.length > 0 && <p className="collection-footnote">{album.year}</p>}
+      {playlist && playlistSuggestions}
     </CollectionPage>
   );
 }
@@ -491,90 +1143,11 @@ export function DownloadsView({ downloads, onClear, onPlay, songList }: { downlo
   return <><PageHeading title="Downloads" subtitle="Music stored on this computer for this server profile." /><div className="download-summary"><span><HardDrive size={19} /><strong>{songs.length} {songs.length === 1 ? "track" : "tracks"}</strong><small>{formatBytes(downloads.totalBytes)} used</small></span>{songs.length > 0 && <button onClick={onClear} type="button"><Trash2 size={16} /> Clear downloads</button>}</div>{songs.length > 0 ? <TrackTable currentId={songList.currentId} downloadProgress={downloads.progress} downloadedIds={downloads.downloadedIds} isLiked={songList.isLiked} isPlaying={songList.isPlaying} onMenu={songList.onMenu} onPlay={(index) => onPlay(songs, index)} onSelect={songList.onSelect} onToggleStar={songList.onToggleStar} selectedIds={songList.selectedIds} showDateAdded showQuality={songList.showQuality} songs={songs} /> : <EmptyState title="No downloads yet" body="Use a song or collection menu to make music available offline." />}{downloads.failures.length > 0 && <section className="download-failures"><h2>{downloads.failures.length} {downloads.failures.length === 1 ? "track" : "tracks"} did not finish</h2><p>The rest of the batch continued. Retry the ones that stalled.</p><ul>{downloads.failures.slice(0, 30).map((failure) => <li key={failure.song.id}><span><strong>{failure.song.title}</strong><small>{failure.message}</small></span><button onClick={() => void downloads.download(failure.song).catch(() => undefined)} type="button">Retry</button></li>)}</ul><button className="pill-button" onClick={() => void downloads.retryFailed()} type="button"><RotateCcw size={16} /> Retry all</button></section>}{Object.values(downloads.progress).some((item) => item.status === "downloading" || item.status === "paused") && <section className="download-transfers"><h2>Transfers</h2>{Object.values(downloads.progress).filter((item) => item.status !== "complete").map((item) => <div key={item.id}><Download size={17} /><span><strong>{item.status === "paused" ? "Paused" : item.status === "failed" ? "Needs attention" : "Downloading"}</strong><small>{item.message ?? (item.total ? `${formatBytes(item.received)} of ${formatBytes(item.total)}` : formatBytes(item.received))}</small></span>{item.status === "downloading" && <button onClick={() => void downloads.pause(item.id)} type="button">Pause</button>}</div>)}</section>}</>;
 }
 
-export function ProfileView({ connectionStatus, library, onDevices, onHistory, onSettings, onSignOut, onStats, overview }: { connectionStatus: "online" | "offline"; library: ConnectedLibrary; onDevices: () => void; onHistory: () => void; onSettings: () => void; onSignOut: () => void; onStats: () => void; overview: LibraryOverview }) {
-  return <><div className="profile-hero"><span>{library.server.username.slice(0, 1).toUpperCase()}</span><div><p className="collection-header__type">Profile</p><h1>{library.server.username}</h1><p><i className={connectionStatus === "online" ? "profile-status profile-status--online" : "profile-status"} />{connectionStatus === "online" ? "Connected" : "Offline"} • {library.server.displayHost}</p></div></div><div className="profile-stats"><span><strong>{overview.albums.length.toLocaleString()}</strong><small>Albums</small></span><span><strong>{overview.artists.length.toLocaleString()}</strong><small>Artists</small></span><span><strong>{overview.playlists.length.toLocaleString()}</strong><small>Playlists</small></span><span><strong>{overview.starredSongs.length.toLocaleString()}</strong><small>Liked songs</small></span></div><div className="profile-actions"><button className="modal-primary" onClick={onStats} type="button">Stats</button><button onClick={onHistory} type="button">Listening History</button><button onClick={onSettings} type="button">Settings</button><button onClick={onDevices} type="button">Splynt Connect</button><button onClick={onSignOut} type="button">Switch account</button></div></>;
+export function ProfileView({ connectionStatus, library, onDevices, onHistory, onSettings, onStats, onSwitchServer, overview }: { connectionStatus: "online" | "offline"; library: ConnectedLibrary; onDevices: () => void; onHistory: () => void; onSettings: () => void; onStats: () => void; onSwitchServer: () => void; overview: LibraryOverview }) {
+  return <><div className="profile-hero"><span>{library.server.username.slice(0, 1).toUpperCase()}</span><div><p className="collection-header__type">Profile</p><h1>{library.server.username}</h1><p><i className={connectionStatus === "online" ? "profile-status profile-status--online" : "profile-status"} />{connectionStatus === "online" ? "Connected" : "Offline"} • {library.server.displayHost}</p></div></div><div className="profile-stats"><span><strong>{overview.albums.length.toLocaleString()}</strong><small>Albums</small></span><span><strong>{overview.artists.length.toLocaleString()}</strong><small>Artists</small></span><span><strong>{overview.playlists.length.toLocaleString()}</strong><small>Playlists</small></span><span><strong>{overview.starredSongs.length.toLocaleString()}</strong><small>Liked songs</small></span></div><div className="profile-actions"><button className="modal-primary" onClick={onStats} type="button">Stats</button><button onClick={onHistory} type="button">Listening History</button><button onClick={onSettings} type="button">Settings</button><button onClick={onDevices} type="button">Splynt Connect</button><button onClick={onSwitchServer} type="button">Switch server</button></div></>;
 }
 
-export function SettingsView({ contextWidth, downloads, library, lyricsIndex, onClearDownloads, onIndexLyrics, onOpenPanel, onReload, onResetLayout, onSleep, settings, sidebarWidth, sleepRemaining, updateSetting, resetSettings }: { contextWidth: number; downloads: DownloadsController; library: ConnectedLibrary; lyricsIndex?: LyricsIndexStatus; onIndexLyrics: () => void; onClearDownloads: () => void; onOpenPanel: (mode: ContextPanelMode) => void; onReload: () => void; onResetLayout: () => void; onSleep: (minutes: number | undefined) => void; settings: DesktopSettings; sidebarWidth: number; sleepRemaining?: number; updateSetting: <K extends keyof DesktopSettings>(key: K, value: DesktopSettings[K]) => void; resetSettings: () => void }) {
-  const [cache, setCache] = useState({ files: 0, bytes: 0 });
-  const [diagnosticsPath, setDiagnosticsPath] = useState<string>();
-  useEffect(() => { void invoke<string | null>("diagnostics_path").then((path) => setDiagnosticsPath(path ?? undefined)).catch(() => undefined); }, []);
-  const refreshCache = () => void invoke<{ files: number; bytes: number }>("cache_stats").then((value) => setCache(value && Number.isFinite(value.files) && Number.isFinite(value.bytes) ? value : { files: 0, bytes: 0 })).catch(() => setCache({ files: 0, bytes: 0 }));
-  useEffect(refreshCache, []);
-  const streamTier = effectiveStreamQuality(settings);
-  return <><PageHeading title="Settings" /><div className="settings-grid">
-    <section><h2>Account</h2><dl><dt>Server</dt><dd>{library.server.displayHost}</dd><dt>Username</dt><dd>{library.server.username}</dd><dt>Server software</dt><dd>{library.server.serverType ?? "Subsonic compatible"} {library.server.serverVersion ?? ""}</dd><dt>API</dt><dd>{library.server.apiVersion ?? "Unknown"}</dd></dl><button disabled={settings.offlineMode} onClick={onReload} type="button">Refresh library</button></section>
-
-    <section><h2>Playback</h2>
-      <SettingToggle checked={settings.gapless} label="Gapless playback" hint="Joins a natural transition with no silence between tracks." onChange={(value) => updateSetting("gapless", value)} />
-      <SettingToggle checked={settings.autoplay} label="Autoplay" hint="Keeps going with similar songs when the queue runs out." onChange={(value) => updateSetting("autoplay", value)} />
-      <div className="setting-row setting-row--pickers"><span><strong>Shuffle order</strong><small>{settings.shuffleMode === "fewerRepeats" ? "Plays what you have not heard lately first." : "Pure random order."}</small></span><span className="setting-row__controls"><select aria-label="Shuffle order" onChange={(event) => updateSetting("shuffleMode", event.target.value as DesktopSettings["shuffleMode"])} value={settings.shuffleMode}><option value="fewerRepeats">Fewer repeats</option><option value="random">Random</option></select></span></div>
-      <label className="setting-row setting-row--slider"><span><strong>Crossfade</strong><small>{settings.crossfadeSeconds ? `${settings.crossfadeSeconds}s on natural transitions only` : "Off"}</small></span><SmoothRange aria-label="Crossfade seconds" max={12} min={0} onChange={(value) => updateSetting("crossfadeSeconds", value)} step={1} value={settings.crossfadeSeconds} /></label>
-      <SettingToggle checked={settings.lyricsAutoScroll} label="Lyrics follow playback" hint="Keeps the active line centred while a synced lyric plays." onChange={(value) => updateSetting("lyricsAutoScroll", value)} />
-      <div className="setting-row setting-row--pickers"><span><strong>Lyrics source</strong><small>Auto checks your server first, then uses LRCLIB when the server has no lyrics.</small></span><span className="setting-row__controls"><select aria-label="Lyrics source" onChange={(event) => updateSetting("lyricsSource", event.target.value as DesktopSettings["lyricsSource"])} value={settings.lyricsSource}>{lyricsSources.map((source) => <option key={source} value={source}>{source === "auto" ? "Auto" : source === "server" ? "Music server" : "LRCLIB (public)"}</option>)}</select></span></div>
-      <div className="setting-row"><span><strong>Lyrics search</strong><small>{lyricsIndex ? `${lyricsIndex.searchable.toLocaleString()} songs searchable by their lyrics${lyricsIndex.running && lyricsIndex.total ? `. Checked ${Math.min(lyricsIndex.scanned, lyricsIndex.total).toLocaleString()} of ${lyricsIndex.total.toLocaleString()} songs on your server.` : lyricsIndex.running ? ". Listing your server's songs." : "."}` : "Search finds songs by a line of their lyrics."}</small></span><span className="setting-row__controls"><button className="pill-button" disabled={lyricsIndex?.running} onClick={onIndexLyrics} type="button">{lyricsIndex?.running ? "Indexing…" : "Rebuild index"}</button></span></div>
-      <div className="setting-row setting-row--pickers"><span><strong>Lyrics text size</strong><small>Applies to the lyrics view.</small></span><span className="setting-row__controls"><select aria-label="Lyrics text size" onChange={(event) => updateSetting("lyricsTextSize", event.target.value as DesktopSettings["lyricsTextSize"])} value={settings.lyricsTextSize}>{lyricsTextSizes.map((size) => <option key={size} value={size}>{size[0].toUpperCase() + size.slice(1)}</option>)}</select></span></div>
-      <SettingToggle checked={settings.hideExternalPlaylists} label="Hide external playlists" hint="Leaves out playlists that come from a connected provider rather than your server." onChange={(value) => updateSetting("hideExternalPlaylists", value)} />
-      <SettingToggle checked={settings.hideExplicitContent} label="Hide explicit content" hint="Filters explicit tracks out of browsing. Downloads are never hidden." onChange={(value) => updateSetting("hideExplicitContent", value)} />
-      <SettingToggle checked={settings.keepPlayingInBackground} label="Keep playing when the window closes" hint="Closing hides Splynt to the tray instead of quitting. Quit always stops playback." onChange={(value) => updateSetting("keepPlayingInBackground", value)} />
-    </section>
-
-    <EqualizerPanel onChange={(value) => updateSetting("equalizer", value)} settings={settings.equalizer} />
-
-    <section><h2>Audio quality</h2>
-      <SettingToggle checked={settings.offlineMode} label="Offline mode" hint="Makes no network requests. Only downloaded music plays." onChange={(value) => updateSetting("offlineMode", value)} />
-      <SettingToggle checked={settings.dataSaver} label="Data saver" hint="Overrides streaming quality with Low until you turn it off." onChange={(value) => updateSetting("dataSaver", value)} />
-      <QualityPicker disabled={settings.dataSaver} format={settings.streamFormat} label="Streaming" onFormat={(value) => updateSetting("streamFormat", value)} onTier={(value) => updateSetting("streamQuality", value)} tier={streamTier} />
-      <QualityPicker format={settings.downloadFormat} label="Downloads" onFormat={(value) => updateSetting("downloadFormat", value)} onTier={(value) => updateSetting("downloadQuality", value)} tier={settings.downloadQuality} />
-      <SettingToggle checked={settings.showTrackQuality} label="Show audio quality in track lists" hint="Adds a column with each song's bitrate and format." onChange={(value) => updateSetting("showTrackQuality", value)} />
-    </section>
-
-    <section><h2>Home shelves</h2>
-      <p className="setting-note">Choose the server and listening-history shelves that appear on Home.</p>
-      <ul className="row-order">{settings.homeRowOrder.map((row, index) => {
-        const hidden = settings.hiddenHomeRows.includes(row);
-        return <li key={row}>
-          <label><input checked={!hidden} onChange={() => updateSetting("hiddenHomeRows", hidden ? settings.hiddenHomeRows.filter((item) => item !== row) : [...settings.hiddenHomeRows, row])} type="checkbox" /><span>{homeRowLabels[row]}</span></label>
-          <span>
-            <button aria-label={`Move ${homeRowLabels[row]} up`} disabled={index === 0} onClick={() => updateSetting("homeRowOrder", swapRows(settings.homeRowOrder, index, index - 1))} type="button">↑</button>
-            <button aria-label={`Move ${homeRowLabels[row]} down`} disabled={index === settings.homeRowOrder.length - 1} onClick={() => updateSetting("homeRowOrder", swapRows(settings.homeRowOrder, index, index + 1))} type="button">↓</button>
-          </span>
-        </li>;
-      })}</ul>
-      <div className="settings-actions"><button onClick={() => { updateSetting("homeRowOrder", [...homeRows]); updateSetting("hiddenHomeRows", []); }} type="button">Reset shelves</button></div>
-    </section>
-
-    <section><h2>Sleep timer</h2>
-      <p>{sleepRemaining === undefined ? "No timer running." : `Playback stops in ${Math.ceil(sleepRemaining / 60_000)} min.`}</p>
-      <div className="settings-actions">{[15, 30, 45, 60].map((minutes) => <button key={minutes} onClick={() => onSleep(minutes)} type="button">{minutes} min</button>)}{sleepRemaining !== undefined && <button className="modal-danger" onClick={() => onSleep(undefined)} type="button">Cancel</button>}</div>
-    </section>
-
-    <section><h2>Desktop layout</h2><dl><dt>Library width</dt><dd>{Math.round(sidebarWidth)} px</dd><dt>Context width</dt><dd>{Math.round(contextWidth)} px</dd><dt>Queue recovery</dt><dd>On</dd><dt>Media keys</dt><dd>{mediaKeySupport()}</dd></dl><div className="settings-actions"><button onClick={() => onOpenPanel("nowPlaying")} type="button">Open Now Playing</button><button onClick={onResetLayout} type="button">Reset layout</button><button onClick={resetSettings} type="button">Reset preferences</button></div></section>
-
-    <section><h2>Offline storage</h2><dl><dt>Downloaded tracks</dt><dd>{downloads.items.length.toLocaleString()}</dd><dt>Audio usage</dt><dd>{formatBytes(downloads.totalBytes)}</dd><dt>Artwork cache</dt><dd>{cache.files.toLocaleString()} files · {formatBytes(cache.bytes)}</dd><dt>Profile scope</dt><dd>{library.server.username}@{library.server.displayHost}</dd><dt>Offline browsing</dt><dd>{offlineCacheDegraded() ? "Limited, this library is too large for the local store" : "Saved"}</dd></dl><p>Partial downloads are retained so interrupted transfers can resume. Downloaded audio always plays before the network copy.</p><div className="settings-actions">{downloads.items.length > 0 && <button onClick={onClearDownloads} type="button">Clear downloads</button>}{cache.files > 0 && <button onClick={() => void invoke("clear_artwork_cache").then(() => { setCache({ files: 0, bytes: 0 }); })} type="button">Clear artwork cache</button>}</div></section>
-
-    <section><h2>Diagnostics</h2>
-      <p>Splynt records what it is doing to a log file: launches, failures, anything the interface reports, and any crash of the previous session. Nothing leaves this computer unless you send it.</p>
-      <dl><dt>Log file</dt><dd className="settings-path">{diagnosticsPath ?? "Not created yet"}</dd></dl>
-      <div className="settings-actions"><button disabled={!diagnosticsPath} onClick={() => void invoke("reveal_diagnostics").catch(() => undefined)} type="button">Show log</button></div>
-    </section>
-
-    <section><h2>Splynt Connect</h2><p>Players signed in to this server account can hand off playback, act as remotes, or join a synchronized group.</p><button onClick={() => onOpenPanel("connect")} type="button">Open devices</button></section>
-
-    <section><h2>Keyboard</h2><dl>{shortcutRows.map(([action, keys]) => <div className="settings-shortcut" key={action}><dt>{action}</dt><dd>{keys}</dd></div>)}</dl></section>
-  </div>
-  {/* Outside the grid on purpose: as another <section> it would read as one
-      more settings card competing with Playback and Offline storage. Sitting
-      under the grid it closes the page instead of interrupting it. */}
-  <footer className="settings-support">
-    {/* No supporting copy. Anything framing this as "Splynt is free" would be
-        a pricing claim, and the iOS app is not committed to being free once it
-        reaches the App Store. The link stands on its own. */}
-    <button onClick={() => void invoke("open_support_page").catch(() => undefined)} type="button">
-      <Coffee size={15} /> Buy me a coffee
-    </button>
-  </footer></>;
-}
+export { SettingsView } from "./SettingsView";
 
 export const shortcutRows: Array<[string, string]> = [
   ["Play or pause", "Space"],
@@ -591,6 +1164,7 @@ export const shortcutRows: Array<[string, string]> = [
   ["Queue", "Alt Shift Q"],
   ["Lyrics", "Alt Shift J"],
   ["Now playing view", "Alt Shift R"],
+  ["Sleep timer", "Alt Shift T"],
   ["Home", "Alt Shift H"],
   ["Your Library", "Alt Shift 0"],
   ["Create playlist", "Alt Shift P"],
@@ -598,13 +1172,6 @@ export const shortcutRows: Array<[string, string]> = [
   ["Full screen", "F11"],
   ["Keyboard shortcuts", "Ctrl /"],
 ];
-
-/// WebKitGTK does not implement Media Session, so the Linux build cannot claim
-/// media-key support the way macOS and Windows can.
-function mediaKeySupport() {
-  if (!("mediaSession" in navigator)) return "Unavailable in this webview";
-  return document.documentElement.dataset.platform === "linux" ? "Limited on Linux (no MPRIS yet)" : "On";
-}
 
 /// Full-bleed cover, opened from a hero or the full player. Escape and a click
 /// anywhere dismiss it.
@@ -618,32 +1185,6 @@ export function ArtworkLightbox({ alt, coverArt, onClose }: { alt: string; cover
     <button aria-label={`Close ${alt}`} className="artwork-lightbox" onClick={onClose} type="button">
       <MediaArtwork alt={alt} className="artwork-lightbox__art" coverArt={coverArt} />
     </button>
-  );
-}
-
-function swapRows(order: HomeRow[], from: number, to: number) {
-  const next = [...order];
-  [next[from], next[to]] = [next[to], next[from]];
-  return next;
-}
-
-function SettingToggle({ checked, hint, label, onChange }: { checked: boolean; hint: string; label: string; onChange: (value: boolean) => void }) {
-  return <label className="setting-row"><span><strong>{label}</strong><small>{hint}</small></span><input checked={checked} onChange={(event) => onChange(event.target.checked)} type="checkbox" /></label>;
-}
-
-function QualityPicker({ disabled, format, label, onFormat, onTier, tier }: { disabled?: boolean; format: AudioFormat; label: string; onFormat: (value: AudioFormat) => void; onTier: (value: QualityTier) => void; tier: QualityTier }) {
-  return (
-    <div className="setting-row setting-row--pickers">
-      <span><strong>{label}</strong><small>{tierDetail(tier)}{transcodes(tier) ? ` · ${format.toUpperCase()}` : " · no transcode"}</small></span>
-      <span className="setting-row__controls">
-        <select aria-label={`${label} quality`} disabled={disabled} onChange={(event) => onTier(Number(event.target.value) as QualityTier)} value={tier}>
-          {qualityTiers.map((value) => <option key={value} value={value}>{tierLabel(value)}</option>)}
-        </select>
-        <select aria-label={`${label} format`} disabled={disabled || !transcodes(tier)} onChange={(event) => onFormat(event.target.value as AudioFormat)} value={format}>
-          {audioFormats.map((value) => <option key={value} value={value}>{value.toUpperCase()}</option>)}
-        </select>
-      </span>
-    </div>
   );
 }
 

@@ -26,9 +26,12 @@ use serde_json::{Map, Value};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
-    sync::{mpsc, Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Mutex, OnceLock,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Kept small enough that rotating is cheap and large enough to span several
@@ -40,9 +43,11 @@ struct Sink {
     sender: mpsc::Sender<String>,
     log_path: PathBuf,
     marker_path: PathBuf,
+    stop_heartbeat: Option<mpsc::Sender<()>>,
 }
 
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
+static CLEAN_EXIT_MARKED: AtomicBool = AtomicBool::new(false);
 
 fn sink() -> &'static Mutex<Option<Sink>> {
     SINK.get_or_init(|| Mutex::new(None))
@@ -102,6 +107,24 @@ pub(crate) fn start(app: &tauri::AppHandle) {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|since| since.as_secs());
     let _ = fs::write(&marker_path, b"active");
+    CLEAN_EXIT_MARKED.store(false, Ordering::SeqCst);
+
+    let (stop_heartbeat_tx, stop_heartbeat_rx) = mpsc::channel::<()>();
+    let heartbeat_marker_path = marker_path.clone();
+    std::thread::Builder::new()
+        .name("splice-heartbeat".into())
+        .spawn(move || {
+            const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
+            while stop_heartbeat_rx.recv_timeout(HEARTBEAT_INTERVAL)
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                if CLEAN_EXIT_MARKED.load(Ordering::Relaxed) {
+                    break;
+                }
+                touch_marker(&heartbeat_marker_path);
+            }
+        })
+        .ok();
 
     let (sender, receiver) = mpsc::channel::<String>();
     let writer_path = log_path.clone();
@@ -127,6 +150,7 @@ pub(crate) fn start(app: &tauri::AppHandle) {
             sender,
             log_path,
             marker_path,
+            stop_heartbeat: Some(stop_heartbeat_tx),
         });
     }
 
@@ -162,10 +186,25 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 /// Removed on a normal shutdown, so its presence next launch means the previous
 /// session died without getting here.
 pub(crate) fn mark_clean_exit() {
+    if CLEAN_EXIT_MARKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     log("clean_exit");
-    if let Ok(guard) = sink().lock() {
-        if let Some(sink) = guard.as_ref() {
+    if let Ok(mut guard) = sink().lock() {
+        if let Some(sink) = guard.as_mut() {
             let _ = fs::remove_file(&sink.marker_path);
+            if let Some(stop) = sink.stop_heartbeat.take() {
+                let _ = stop.send(());
+            }
+        }
+    }
+}
+
+fn touch_marker(path: &Path) {
+    if let Ok(file) = OpenOptions::new().write(true).open(path) {
+        if file.set_modified(SystemTime::now()).is_err() {
+            let mut file = file;
+            let _ = file.write_all(b"active");
         }
     }
 }
@@ -240,4 +279,43 @@ fn rotate_if_large(path: &PathBuf) {
     // Drop the partial first line left by seeking into the middle of one.
     let tail = tail.split_once('\n').map(|(_, rest)| rest).unwrap_or("");
     let _ = fs::write(path, tail.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_touch_marker_updates_mtime_and_does_not_create_if_missing() {
+        let temp_dir = std::env::temp_dir().join(format!("splynt-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&temp_dir);
+        let marker = temp_dir.join("session.marker");
+
+        fs::write(&marker, b"active").unwrap();
+        let past = SystemTime::now() - Duration::from_secs(120);
+        if let Ok(file) = File::open(&marker) {
+            let _ = file.set_modified(past);
+        }
+        let mtime_before = fs::metadata(&marker).unwrap().modified().unwrap();
+        assert!(mtime_before <= past + Duration::from_secs(2));
+
+        touch_marker(&marker);
+        let mtime_after = fs::metadata(&marker).unwrap().modified().unwrap();
+        assert!(mtime_after > mtime_before);
+
+        let _ = fs::remove_file(&marker);
+        touch_marker(&marker);
+        assert!(
+            !marker.exists(),
+            "touch_marker must not recreate the marker file after deletion"
+        );
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_clean_exit_guard_is_idempotent() {
+        CLEAN_EXIT_MARKED.store(false, Ordering::SeqCst);
+        assert!(!CLEAN_EXIT_MARKED.swap(true, Ordering::SeqCst));
+        assert!(CLEAN_EXIT_MARKED.swap(true, Ordering::SeqCst));
+    }
 }

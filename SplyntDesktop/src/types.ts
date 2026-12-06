@@ -1,14 +1,23 @@
+export type ArtistCredit = {
+  id?: string;
+  name: string;
+};
+
 export type AlbumSummary = {
   id: string;
   title: string;
   artist: string;
   artistId?: string;
+  artists?: ArtistCredit[];
+  displayArtist?: string;
   year?: number;
   coverArt?: string;
   duration?: number;
   songCount?: number;
   created?: string;
   starred?: string;
+  releaseTypes?: string[];
+  isCompilation?: boolean;
 };
 
 export type ArtistSummary = {
@@ -22,6 +31,7 @@ export type ArtistSummary = {
 export type PlaylistSummary = {
   id: string;
   name: string;
+  comment?: string;
   owner?: string;
   coverArt?: string;
   songCount?: number;
@@ -35,6 +45,8 @@ export type SongSummary = {
   title: string;
   artist: string;
   artistId?: string;
+  artists?: ArtistCredit[];
+  displayArtist?: string;
   album: string;
   albumId?: string;
   coverArt?: string;
@@ -44,13 +56,24 @@ export type SongSummary = {
   year?: number;
   suffix?: string;
   bitRate?: number;
+  bitDepth?: number;
+  samplingRate?: number;
+  channelCount?: number;
+  contentType?: string;
   starred?: string;
   created?: string;
   explicitStatus?: string;
+  replayGain?: {
+    trackGain?: number;
+    albumGain?: number;
+    trackPeak?: number;
+    albumPeak?: number;
+  };
+  userRating?: number;
 };
 
 export type AlbumDetail = AlbumSummary & { songs: SongSummary[] };
-export type PlaylistDetail = PlaylistSummary & { songs: SongSummary[] };
+export type PlaylistDetail = PlaylistSummary & { songs: SongSummary[]; readOnly?: boolean };
 export type ArtistDetail = ArtistSummary & { albums: AlbumSummary[]; topSongs?: SongSummary[]; appearances?: AlbumSummary[] };
 
 export type ServerInfo = {
@@ -59,6 +82,7 @@ export type ServerInfo = {
   serverType?: string;
   serverVersion?: string;
   apiVersion?: string;
+  playlistCoverIssue?: string | null;
 };
 
 export type ConnectedLibrary = {
@@ -72,15 +96,50 @@ export type ConnectedLibrary = {
 
 export type SavedProfileSummary = {
   id: string;
+  /** What the listener named the server. Absent shows the address. */
+  name?: string | null;
   displayHost: string;
   username: string;
   allowsSelfSigned: boolean;
   isActive: boolean;
+  /** The server refused the saved password the last time it was tried. */
+  passwordRejected?: boolean;
+};
+
+export type RequestHeader = { name: string; value: string };
+
+/** A saved server as the sign-in form edits it. The password never leaves Rust. */
+export type SavedProfileDetails = {
+  id: string;
+  name?: string | null;
+  server: string;
+  username: string;
+  allowsSelfSigned: boolean;
+  headers: RequestHeader[];
+  addresses?: string[];
+  activeAddress?: string | null;
+  lastWorkingAddress?: string | null;
+  addressWarning?: string | null;
 };
 
 export type GenreShelf = {
   name: string;
   albums: AlbumSummary[];
+};
+
+export type GenreSummary = {
+  name: string;
+  songCount?: number;
+  albumCount?: number;
+};
+
+export type DecadeSummary = {
+  decade: number;
+  label: string;
+  fromYear: number;
+  toYear: number;
+  albumCount?: number;
+  coverArt?: string;
 };
 
 export type HomeOverview = {
@@ -125,6 +184,13 @@ export type SearchResults = {
 export type LyricsLine = {
   start: number;
   value: string;
+  words?: LyricsWord[];
+};
+
+export type LyricsWord = {
+  value: string;
+  start?: number;
+  end?: number;
 };
 
 export type LyricsResult = {
@@ -149,6 +215,14 @@ export type LyricsMatch = { song: SongSummary; snippet: string };
 /// How far the lyrics index has got. `total` is 0 until a crawl has listed
 /// the server's songs this session.
 export type LyricsIndexStatus = { scanned: number; searchable: number; total: number; running: boolean };
+
+/// Subsonic server library scan status from getScanStatus / startScan.
+export type SubsonicScanStatus = {
+  scanning: boolean;
+  count?: number;
+  folderCount?: number;
+  lastScan?: string;
+};
 
 /// The connected Navidrome user's listening record. Either half is null when
 /// the server does not offer it.
@@ -191,7 +265,10 @@ export type ConnectRequest = {
   password: string;
   allowsSelfSigned: boolean;
   rememberMe: boolean;
+  headers: RequestHeader[];
 };
+
+export type StatsSubject = { kind: "artist" | "album"; key: string; id: string; name: string };
 
 export type DesktopRoute =
   | { kind: "home" }
@@ -202,9 +279,9 @@ export type DesktopRoute =
   | { kind: "liked"; artist?: { id: string; name: string } }
   | { kind: "downloads" }
   | { kind: "profile" }
-  | { kind: "settings" }
+  | { kind: "settings"; section?: string }
   | { kind: "history" }
-  | { kind: "stats" }
+  | { kind: "stats"; subject?: StatsSubject }
   | { kind: "radio"; id: string; title: string }
   | { kind: "album"; id: string }
   | { kind: "playlist"; id: string }

@@ -1,5 +1,5 @@
 import type { LoggedPlay } from "./playLog";
-import type { ListeningSnapshot, SongSummary } from "../types";
+import type { ListeningSnapshot, SongSummary, StatsSubject } from "../types";
 
 /// Where the numbers come from, in the order iOS prefers them. Navidrome's
 /// own record covers every device that scrobbles to it, so desktop and
@@ -14,11 +14,12 @@ export const sourceTitle: Record<StatsSource, string> = {
 };
 
 export const periodTitle: Record<StatsPeriod, string> = { allTime: "All time", thisYear: "This year", ninetyDays: "90 days" };
+export const subjectPreviewSize = 25;
 
 /// One play, or for lifetime counters `count` plays with no date.
 type Play = { song: SongSummary; genre?: string; at?: number; count: number };
 
-export type Ranked = { id: string; name: string; detail?: string; coverArt?: string; plays: number; song?: SongSummary };
+export type Ranked = { key: string; id: string; name: string; detail?: string; coverArt?: string; plays: number; song?: SongSummary };
 export type DayCount = { day: string; plays: number };
 export type Streak = { days: number; endedOn: string };
 
@@ -48,6 +49,26 @@ export type ListeningStats = {
 };
 
 export type StatsInput = { source: StatsSource; plays: Play[]; unresolved: number };
+export type StatsData = { snapshot?: ListeningSnapshot | null; log: LoggedPlay[] };
+
+type SubjectStats = {
+  item: Ranked;
+  secondsListened: number;
+  firstPlay?: number;
+  lastPlay?: number;
+  hours: number[];
+  months: DayCount[];
+  peakMonth?: DayCount;
+  peakDay?: DayCount;
+  topTracks: Ranked[];
+  songs: SongSummary[];
+  heardIds: string[];
+};
+
+export type StatsRequest = { data: StatsData; period: StatsPeriod; subject?: StatsSubject };
+export type StatsReport =
+  | { kind: "overview"; stats: ListeningStats }
+  | { kind: "subject"; period: StatsPeriod; source: StatsSource; detail?: SubjectStats };
 
 /// Picks the best source available, as iOS does: timestamped history, then
 /// lifetime counters, then this computer's own log.
@@ -80,14 +101,31 @@ function inPeriod(at: number, period: StatsPeriod, now: Date) {
   return at >= now.getTime() - 90 * 86_400_000;
 }
 
-function rank(groups: Map<string, Ranked>, limit: number) {
+function rank(groups: Map<string, Ranked>, limit = groups.size) {
   return [...groups.values()].sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name)).slice(0, limit);
 }
 
-function tally(groups: Map<string, Ranked>, id: string, count: number, make: () => Omit<Ranked, "plays">) {
-  const existing = groups.get(id);
+function tally(groups: Map<string, Ranked>, key: string, count: number, make: () => Omit<Ranked, "key" | "plays">) {
+  const existing = groups.get(key);
   if (existing) existing.plays += count;
-  else groups.set(id, { ...make(), plays: count });
+  else groups.set(key, { ...make(), key, plays: count });
+}
+
+function trackItem(song: SongSummary) {
+  return { id: song.id, name: song.title, detail: song.artist, coverArt: song.coverArt, song };
+}
+
+function subjectKey(song: SongSummary, kind: StatsSubject["kind"]) {
+  if (kind === "artist") {
+    return song.artistId ? `id:${song.artistId}` : `name:${song.artist.toLowerCase()}`;
+  }
+  return song.albumId ? `id:${song.albumId}` : `name:${JSON.stringify([song.artist, song.album])}`;
+}
+
+function subjectItem(song: SongSummary, kind: StatsSubject["kind"]) {
+  return kind === "artist"
+    ? { id: song.artistId ?? "", name: song.artist, coverArt: song.coverArt }
+    : { id: song.albumId ?? "", name: song.album, detail: song.artist, coverArt: song.coverArt };
 }
 
 /// Runs of consecutive days with at least one play, from sorted day keys.
@@ -114,7 +152,6 @@ export function buildStats(input: StatsInput, period: StatsPeriod, now = new Dat
   const hasTimeline = input.source !== "navidromeTotals";
   // Lifetime counters carry no dates, so they only answer for all time.
   const effective = hasTimeline ? period : "allTime";
-  const plays = input.plays.filter((play) => play.at === undefined || inPeriod(play.at, effective, now));
   const tracks = new Map<string, Ranked>();
   const artists = new Map<string, Ranked>();
   const albums = new Map<string, Ranked>();
@@ -124,14 +161,13 @@ export function buildStats(input: StatsInput, period: StatsPeriod, now = new Dat
   const days = new Map<string, number>();
   let total = 0;
   let seconds = 0;
-  for (const { song, genre, at, count } of plays) {
+  for (const { song, genre, at, count } of input.plays) {
+    if (at !== undefined && !inPeriod(at, effective, now)) continue;
     total += count;
     seconds += count * (song.duration ?? 0);
-    tally(tracks, song.id, count, () => ({ id: song.id, name: song.title, detail: song.artist, coverArt: song.coverArt, song }));
-    const artistKey = song.artistId || song.artist.toLocaleLowerCase();
-    if (song.artist) tally(artists, artistKey, count, () => ({ id: song.artistId ?? "", name: song.artist, coverArt: song.coverArt }));
-    const albumKey = song.albumId || `${song.artist}|${song.album}`;
-    if (song.album) tally(albums, albumKey, count, () => ({ id: song.albumId ?? "", name: song.album, detail: song.artist, coverArt: song.coverArt }));
+    tally(tracks, song.id, count, () => trackItem(song));
+    if (song.artist) tally(artists, subjectKey(song, "artist"), count, () => subjectItem(song, "artist"));
+    if (song.album) tally(albums, subjectKey(song, "album"), count, () => subjectItem(song, "album"));
     for (const name of (genre ?? "").split(/[;/]/).map((part) => part.trim()).filter(Boolean)) {
       tally(genres, name.toLocaleLowerCase(), count, () => ({ id: name, name }));
     }
@@ -165,5 +201,90 @@ export function buildStats(input: StatsInput, period: StatsPeriod, now = new Dat
     longestStreak: longest,
     currentStreak: current,
     unresolvedPlays: input.unresolved,
+  };
+}
+
+function peakCount(counts: Iterable<DayCount>) {
+  let peak: DayCount | undefined;
+  for (const count of counts) {
+    if (count.plays > 0 && (!peak || count.plays > peak.plays || (count.plays === peak.plays && count.day < peak.day))) {
+      peak = count;
+    }
+  }
+  return peak;
+}
+
+function filledMonths(counts: Map<number, number>, first: number, last: number) {
+  const months: DayCount[] = [];
+  for (let month = Math.max(first, last - 23); month <= last; month++) {
+    const date = new Date(Math.floor(month / 12), month % 12, 1, 12);
+    months.push({ day: dayKey(date.getTime()), plays: counts.get(month) ?? 0 });
+  }
+  return months;
+}
+
+function buildSubjectStats(input: StatsInput, subject: StatsSubject, period: StatsPeriod, now: Date, log: LoggedPlay[]): SubjectStats | undefined {
+  let item: Ranked | undefined;
+  let secondsListened = 0;
+  let firstPlay: number | undefined;
+  let lastPlay: number | undefined;
+  let firstMonth = Infinity;
+  let lastMonth = -Infinity;
+  const monthly = new Map<number, number>();
+  const days = new Map<string, number>();
+  const hours = Array<number>(24).fill(0);
+  const tracks = new Map<string, Ranked>();
+  const heardIds = new Set<string>();
+
+  for (const { song, at, count } of input.plays) {
+    if (subjectKey(song, subject.kind) !== subject.key) continue;
+    if (subject.kind === "artist") heardIds.add(song.id);
+    if (at !== undefined && !inPeriod(at, period, now)) continue;
+
+    item ??= { ...subjectItem(song, subject.kind), key: subject.key, plays: 0 };
+    item.plays += count;
+    secondsListened += count * (song.duration ?? 0);
+    tally(tracks, song.id, count, () => trackItem(song));
+    if (at === undefined) continue;
+
+    const date = new Date(at);
+    hours[date.getHours()] += count;
+    firstPlay = Math.min(firstPlay ?? at, at);
+    lastPlay = Math.max(lastPlay ?? at, at);
+    const day = dayKey(at);
+    days.set(day, (days.get(day) ?? 0) + count);
+    const month = date.getFullYear() * 12 + date.getMonth();
+    monthly.set(month, (monthly.get(month) ?? 0) + count);
+    firstMonth = Math.min(firstMonth, month);
+    lastMonth = Math.max(lastMonth, month);
+  }
+
+  if (!item) return undefined;
+  if (subject.kind === "artist" && input.source !== "deviceHistory") {
+    for (const { song } of log) {
+      if (subjectKey(song, "artist") === subject.key) heardIds.add(song.id);
+    }
+  }
+  const months = filledMonths(monthly, firstMonth, lastMonth);
+  const ranking = rank(tracks);
+  return {
+    item, secondsListened, firstPlay, lastPlay, hours, months,
+    peakMonth: peakCount(months),
+    peakDay: peakCount([...days].map(([day, plays]) => ({ day, plays }))),
+    topTracks: ranking.slice(0, subjectPreviewSize),
+    songs: ranking.flatMap((track) => track.song ? [track.song] : []),
+    heardIds: [...heardIds],
+  };
+}
+
+export function buildStatsReport({ data, period, subject }: StatsRequest, now = new Date()): StatsReport {
+  const input = statsInput(data.snapshot, data.log);
+  if (!subject) return { kind: "overview", stats: buildStats(input, period, now) };
+  const effective = input.source === "navidromeTotals" ? "allTime" : period;
+  return {
+    kind: "subject",
+    period: effective,
+    source: input.source,
+    detail: buildSubjectStats(input, subject, effective, now, data.log),
   };
 }

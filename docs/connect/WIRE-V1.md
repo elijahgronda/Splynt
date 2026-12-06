@@ -2,9 +2,10 @@
 
 This document records the implemented LAN transport. It does not define the
 final account-level playback session or Play Everywhere product model. See
-[README.md](README.md) for those semantics.
+[README.md](README.md) for those semantics and [../STATUS.md](../STATUS.md) for
+implementation status.
 
-Status: compatibility contract extracted from the iOS client's Connect implementation. The desktop implementation must match this contract byte-for-byte before protocol v2 work begins.
+Status: compatibility contract extracted from `SplyntConnect/SplyntConnect.swift`. The desktop implementation must match this contract byte-for-byte before protocol v2 work begins.
 
 ## Purpose and boundary
 
@@ -42,6 +43,34 @@ v1 peers connect only when they independently compute the same lowercase SHA-256
 The fingerprint is included as `authentication` on every frame. A frame with a nonmatching fingerprint is ignored without a response.
 
 The authentication fingerprint functions as a replayable bearer secret on the LAN. Implement v1 for compatibility, keep it out of logs and diagnostics, and do not expose it to the React layer. Protocol v2 will replace it with explicit device pairing and an encrypted session.
+
+## Passive device observations
+
+State frames may include an optional top-level `discovery` object:
+
+```json
+{"version": 1, "listenerPort": 5000, "addresses": ["100.80.1.2", "192.168.1.8"]}
+```
+
+Version 1 has a nonzero UInt16 listener port and at most eight numeric unicast
+IPv4 or IPv6 addresses. Exclude loopback, unspecified, multicast, broadcast,
+link-local and IPv4-mapped IPv6 addresses. Normalize and sort valid addresses.
+Ignore malformed, unsupported or oversized discovery metadata without dropping
+otherwise valid playback state. Omit absent discovery metadata when encoding.
+Command frames do not carry it. Legacy clients ignore the optional field.
+
+After a same-Account state frame on a Bonjour-attributed connection, clients
+may save passive device observations. An inbound socket needs correlation with
+a current discovered peer before learning. Its source port is not a listener
+port. Tag resolved outbound listener endpoints as observed and advertised
+addresses as peer-advertised. Hints are unverified, including tunnel addresses.
+
+Keep at most 32 devices per Account and eight candidates per device, with a
+180-day lifetime. Persist observations off the UI thread and checkpoint an
+unchanged device's last-seen time at most hourly. Account removal deletes its
+observations. Saved records do not create live peers, establish device trust,
+or open connections. Listener ports remain dynamic. VPN reconnection remains
+unimplemented pending encrypted device pairing and revocation.
 
 ## Wire messages
 

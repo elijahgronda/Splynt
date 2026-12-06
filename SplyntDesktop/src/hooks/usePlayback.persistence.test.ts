@@ -97,4 +97,32 @@ describe("playback checkpoints", () => {
     act(() => window.dispatchEvent(new Event("beforeunload")));
     expect(write).not.toHaveBeenCalled();
   });
+
+  it("passes started timestamp when scrobbling", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "media_url") return Promise.resolve("http://localhost/stream/123");
+      return Promise.resolve(undefined);
+    });
+    const elements: HTMLAudioElement[] = [];
+    vi.stubGlobal("Audio", function () {
+      const element = document.createElement("audio");
+      elements.push(element);
+      return element;
+    });
+    const { result } = renderHook(() => usePlayback("scrobble-time-test"));
+    const song = { id: "track-123", title: "Test Song", artist: "Artist", album: "Test Album", duration: 180 };
+    act(() => result.current.playQueue([song]));
+    await act(async () => { await Promise.resolve(); });
+    expect(invoke).toHaveBeenCalledWith("scrobble", { id: "track-123", submission: false });
+
+    act(() => {
+      elements[0].dispatchEvent(new Event("ended"));
+    });
+    expect(invoke).toHaveBeenCalledWith("scrobble", expect.objectContaining({
+      id: "track-123",
+      submission: true,
+      time: expect.any(Number),
+    }));
+  });
 });
