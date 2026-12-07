@@ -43,8 +43,7 @@ New stuff:
   six hours after that. When one is out, a banner offers to install it. Splynt
   closes, updates and opens again. Nothing downloads until Update now is clicked.
 - Updating in the app works with the Windows installer and the Linux AppImage.
-  The .deb still updates through a manual download, and Mac builds aren't part
-  of releases yet.
+  The .deb and the Mac builds still update through a manual download.
 - Every update is signed, and Splynt refuses an installer whose signature
   doesn't match.
 - 1.3.1 itself has to be installed by hand. Updates after it arrive in the app.
