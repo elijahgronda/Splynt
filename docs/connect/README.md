@@ -108,11 +108,15 @@ is the newer one and replaces the iPhone's.
 
 ## Discovery, approval, and revocation
 
-Version 1 discovery is LAN-only. Devices on the same account can be visible
-without manual address entry. The first request to control a device or add it to
+Version 1 finds devices on the local network. Devices on the same account can be
+visible without manual address entry. A device found there is saved, and Splynt
+also dials it at its saved addresses, so it stays reachable over a tailnet, a
+VPN or another VLAN once the two have met. See "Saved-address connections" in
+[WIRE-V1.md](WIRE-V1.md). The first request to control a device or add it to
 Play Everywhere requires approval. Approval creates a per-device encrypted
 credential that either side can revoke.
 
-Remote discovery and control are later work. They must preserve the same account,
+Finding a device that was never on the same network, and control with no
+network path between the two, are later work. They must preserve the same account,
 session, approval, and revocation rules rather than introducing a second product
 model.

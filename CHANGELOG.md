@@ -22,6 +22,43 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
+### 1.3.1, 2026-12-07
+
+The desktop app updates itself now, Splynt Connect reaches devices on another
+network, and music stops starting on its own.
+
+Fixes:
+
+- Fixed music starting by itself. After the window had been hidden, macOS could
+  resume a song that was paused, and taking playback back from another device
+  could skip to the next song and play it. Splynt pauses any playback it didn't
+  start now, and writes `playback_unrequested_blocked` to its log when it does.
+- Another device that connects to Splynt Connect gets nothing back until it
+  shows it's signed in to the same account. Before, anything that connected was
+  sent this computer's playback state.
+
+New stuff:
+
+- Splynt checks GitHub for a new version a few seconds after it opens and every
+  six hours after that. When one is out, a banner offers to install it. Splynt
+  closes, updates and opens again. Nothing downloads until Update now is clicked.
+- Updating in the app works with the Windows installer and the Linux AppImage.
+  The .deb still updates through a manual download, and Mac builds aren't part
+  of releases yet.
+- Every update is signed, and Splynt refuses an installer whose signature
+  doesn't match.
+- 1.3.1 itself has to be installed by hand. Updates after it arrive in the app.
+- Splynt Connect works across a tailnet, a VPN or another VLAN. Once two devices
+  have met on the same network, each saves the other's addresses and dials them
+  every 30 seconds while it can't see the other nearby. The iPhone needs 3.1.1
+  for this.
+- Those connections never send the account fingerprint. Each side proves it's
+  on the same account first, so a different device that answers at an old
+  address gets nothing.
+- Splynt Connect listens on port 47821 now instead of a random one, so a
+  firewall rule can name it. If something else holds that port, it picks
+  another.
+
 ### 1.3.0, 2026-12-04
 
 A big one. Most of what was iPhone-only is on desktop now, and the CPU leak

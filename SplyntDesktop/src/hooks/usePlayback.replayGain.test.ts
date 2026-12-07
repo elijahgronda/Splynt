@@ -83,6 +83,8 @@ describe("ReplayGain playback", () => {
     act(() => result.current.setShuffle(false));
     act(() => result.current.playNext(other));
     await flush();
+    // A restored player starts paused, and a paused player ignores `ended`.
+    await act(async () => { await result.current.toggle(); });
     act(() => active.dispatchEvent(new Event("ended")));
     expect(result.current.current?.id).toBe(other.id);
     expect(elements[3].volume).toBeCloseTo(0.08);

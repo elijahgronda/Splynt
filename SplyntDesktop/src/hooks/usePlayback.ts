@@ -264,6 +264,12 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const mirrorRef = useRef(mirror);
   mirrorRef.current = mirror;
   const shouldAutoplay = useRef(false);
+  /// Whether this app asked for sound. `shouldAutoplay` cannot answer that,
+  /// because a pause never clears it. WebKit replays a stale Playing state
+  /// when a hidden window comes back, and a paused element moved to its end
+  /// fires `ended`, which used to start the next song. Both played music
+  /// nobody asked for, so a `play` or `ended` without this is refused.
+  const playIntent = useRef(false);
   const pendingPosition = useRef(initial.position);
   const contextRef = useRef<SongSummary[]>(initial.context ?? initial.queue);
   const contextAlbumId = useRef(initial.contextAlbumId);
@@ -409,6 +415,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
 
   const stopWithFade = useCallback((fadeSeconds = 5) => {
     const element = audio();
+    playIntent.current = false;
     if (!element || !isPlaying) {
       if (element) element.pause();
       cancelSleepFade();
@@ -491,6 +498,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     pendingPosition.current = 0;
     alreadyPlaying.current = targetIndex;
     shouldAutoplay.current = true;
+    playIntent.current = true;
     skipDirection.current = 1;
     notePlayed(queueRef.current[targetIndex]);
     positionRef.current = 0;
@@ -505,6 +513,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   const advance = useCallback((direction: 1 | -1) => {
     const candidate = nextIndexRef.current(direction);
     if (candidate < 0) {
+      playIntent.current = false;
       audio()?.pause();
       releasePartner();
       setIsPlaying(false);
@@ -514,6 +523,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     }
     releasePartner();
     shouldAutoplay.current = true;
+    playIntent.current = true;
     skipDirection.current = direction;
     pendingPosition.current = 0;
     if (direction === 1 && manualQueueCountRef.current > 0) {
@@ -555,10 +565,12 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       recoveryTimer.current = window.setTimeout(() => {
         recoveryTimer.current = undefined;
         shouldAutoplay.current = true;
+        playIntent.current = true;
         setLoadToken((value) => value + 1);
       }, 800);
       return;
     }
+    playIntent.current = false;
     element?.pause();
     setIsPlaying(false);
     setError(message);
@@ -664,6 +676,12 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       }, STALL_RELOAD_MS);
     };
     const onPlay = () => {
+      // A crossfade plays the idle element on purpose, with `fade` set.
+      if (!playIntent.current && (isActive(element) || !fade.current)) {
+        console.warn(`playback_unrequested_blocked · ${describeMedia(element)}`);
+        element.pause();
+        return;
+      }
       if (!isActive(element)) return;
       setIsPlaying(true);
     };
@@ -696,9 +714,14 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     };
     const onEnded = () => {
       if (!isActive(element)) return;
+      if (!playIntent.current) {
+        console.warn(`playback_unrequested_ended · ${describeMedia(element)}`);
+        return;
+      }
       if (optionsRef.current.sleepTimerMode === "endOfTrack" || sleepFadeTimer.current !== undefined) {
         submitScrobble(currentRef.current);
         completedTrack.current = undefined;
+        playIntent.current = false;
         element.pause();
         cancelSleepFade();
         setIsPlaying(false);
@@ -826,7 +849,9 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
         const startPosition = pendingPosition.current;
         if (startPosition > 0) {
           element.addEventListener("loadedmetadata", () => {
-            element.currentTime = Math.min(startPosition, Number.isFinite(element.duration) ? element.duration : startPosition);
+            // A second short of the end at most. At the end itself a paused
+            // element fires `ended` at once.
+            element.currentTime = Math.min(startPosition, Number.isFinite(element.duration) ? Math.max(0, element.duration - 1) : startPosition);
             positionRef.current = element.currentTime;
             updatePositionStore(element.currentTime);
           }, { once: true });
@@ -936,6 +961,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     releasePartner();
     alreadyPlaying.current = undefined;
     shouldAutoplay.current = autoplay;
+    playIntent.current = autoplay;
     skipDirection.current = 1;
     pendingPosition.current = Math.max(0, startPosition);
     // Replaying the queue already loaded, as a Group Session does to seek
@@ -990,6 +1016,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     releasePartner();
     alreadyPlaying.current = undefined;
     shouldAutoplay.current = true;
+    playIntent.current = true;
     skipDirection.current = 1;
     pendingPosition.current = 0;
     setQueue(next);
@@ -1010,6 +1037,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     setFailed(false);
     setError(undefined);
     shouldAutoplay.current = true;
+    playIntent.current = true;
     setLoadToken((value) => value + 1);
   }, []);
 
@@ -1022,6 +1050,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     }
     if (element.paused) {
       shouldAutoplay.current = true;
+      playIntent.current = true;
       await element.play().catch((reason: unknown) => {
         const name = reason instanceof DOMException ? reason.name : "Error";
         console.warn(`play() rejected: ${name} · ${describeMedia(element)}`);
@@ -1032,6 +1061,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
         else recoverPlayback("This track could not be played.");
       });
     } else {
+      playIntent.current = false;
       cancelFade();
       element.pause();
     }
@@ -1251,6 +1281,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     if (!songs.length) return;
     if (!mirrorRef.current) {
       releasePartner();
+      playIntent.current = false;
       for (const element of elementsRef.current) element?.pause();
       const entering: MirrorState = { isPlaying: false, position: 0, duration: 0, at: Date.now() };
       mirrorRef.current = entering;
@@ -1295,6 +1326,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     setMirror(undefined);
     alreadyPlaying.current = undefined;
     shouldAutoplay.current = play;
+    playIntent.current = play;
     pendingPosition.current = Math.max(0, position);
     positionRef.current = Math.max(0, position);
     updatePositionStore(Math.max(0, position));
@@ -1331,6 +1363,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     releasePartner();
     alreadyPlaying.current = undefined;
     shouldAutoplay.current = true;
+    playIntent.current = true;
     skipDirection.current = 1;
     pendingPosition.current = 0;
     setIndex(items.length);
@@ -1348,8 +1381,16 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
       session.setActionHandler("nexttrack", () => remote("next"));
       session.setActionHandler("seekto", (details) => details.seekTime !== undefined && remote("seek", details.seekTime));
     } else {
-      session.setActionHandler("play", () => { const element = audio(); if (element?.paused) void element.play(); });
-      session.setActionHandler("pause", () => audio()?.pause());
+      session.setActionHandler("play", () => {
+        const element = audio();
+        if (!element?.paused) return;
+        playIntent.current = true;
+        void element.play();
+      });
+      session.setActionHandler("pause", () => {
+        playIntent.current = false;
+        audio()?.pause();
+      });
       session.setActionHandler("previoustrack", () => positionNow() > 4 ? seek(0) : advance(-1));
       session.setActionHandler("nexttrack", () => advance(1));
       session.setActionHandler("seekto", (details) => details.seekTime !== undefined && seek(details.seekTime));
@@ -1424,6 +1465,7 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
     const pos = positionNow();
     pendingPosition.current = pos;
     shouldAutoplay.current = isPlaying;
+    playIntent.current = isPlaying;
     preloaded.current = undefined;
     setLoadToken((token) => token + 1);
   }, [current, isPlaying, positionNow]);

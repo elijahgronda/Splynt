@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { usePlayback } from "./usePlayback";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
@@ -47,7 +48,11 @@ describe("playback checkpoints", () => {
       elements.push(element);
       return element;
     });
-    renderHook(() => usePlayback("checkpoint-test"));
+    const { result } = renderHook(() => usePlayback("checkpoint-test"));
+    // Started by the app, since a `play` nobody asked for is paused again.
+    // `restoreAllMocks` cleared the module mock's resolved value.
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    act(() => result.current.playQueue([{ id: "song", title: "Song", artist: "Artist", album: "Album", duration: 200 }]));
     act(() => elements[0].dispatchEvent(new Event("play")));
     act(() => {
       elements[0].currentTime = 12;

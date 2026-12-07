@@ -610,6 +610,9 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .connection-banner span { display: grid; gap: 2px; }
 .connection-banner small { color: #d8c49f; }
 .connection-banner button { padding: 7px 12px; border: 1px solid currentColor; border-radius: 999px; color: inherit; background: transparent; cursor: pointer; font-weight: 700; }
+.connection-banner__actions { display: flex; flex-shrink: 0; gap: 8px; }
+.connection-banner--update { border-color: rgba(255, 255, 255, .14); color: #f5f5f5; background: rgba(36, 36, 36, .94); }
+.connection-banner--update small { color: #b3b3b3; }
 
 .desktop-content__heading { margin-bottom: 23px; }
 

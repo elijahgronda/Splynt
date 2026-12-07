@@ -1,11 +1,13 @@
 pub mod audiomuse;
 mod connect;
+mod connect_handshake;
 mod connect_known;
 mod diagnostics;
 mod lyrics_index;
 mod lyrics_timing;
 mod models;
 mod subsonic;
+mod updates;
 
 use connect::SplyntConnectState;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,7 +247,9 @@ pub fn run() {
                 .with_state_flags(persisted_window_state_flags())
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(BackgroundPlayback::default())
+        .manage(updates::UpdateState::default())
         .manage(SessionState::default())
         .manage(lyrics_index::LyricsIndexState::default())
         .manage(DownloadState::default())
@@ -296,6 +300,7 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            updates::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -323,6 +328,8 @@ pub fn run() {
             diagnostics_path,
             reveal_diagnostics,
             open_support_page,
+            updates::pending_update,
+            updates::install_update,
             subsonic::connect_server,
             subsonic::restore_session,
             subsonic::list_profiles,
