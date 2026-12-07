@@ -672,7 +672,8 @@ describe("advanced listening analytics", () => {
       expect(await screen.findByRole("progressbar", { name: "Artist catalogue heard" })).toBeInTheDocument();
     }
     if (mode === "coverage error") {
-      expect(coverage).toHaveBeenCalledTimes(1);
+      // The request is async, and GitHub's Windows runner can reach this line first.
+      await waitFor(() => expect(coverage).toHaveBeenCalledTimes(1));
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Play After Hours/ })).toBeInTheDocument();
     }
