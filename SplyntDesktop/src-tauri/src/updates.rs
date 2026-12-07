@@ -40,8 +40,9 @@ impl From<&Update> for UpdateInfo {
 ///
 /// A `.deb` belongs to the package manager, and the updater can only swap an
 /// AppImage, which it finds through the `APPIMAGE` variable the AppImage
-/// runtime sets. Mac builds are unsigned test builds that the release does not
-/// carry yet, so there is nothing for them to find.
+/// runtime sets. The Mac builds are ad-hoc signed and added to each release by
+/// a separate manual run, which makes no updater artifacts, so there is
+/// nothing for them to find.
 fn installed_copy_can_update() -> bool {
     if cfg!(debug_assertions) || cfg!(target_os = "macos") {
         return false;
