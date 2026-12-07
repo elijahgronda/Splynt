@@ -143,6 +143,7 @@ enum Request {
     Stop(u64),
     Remove(String),
     Record(u64, Encounter),
+    Devices(u64, mpsc::Sender<Vec<SavedDevice>>),
     #[cfg(test)]
     Snapshot(mpsc::Sender<(Vec<Device>, usize)>),
 }
@@ -165,6 +166,29 @@ impl Session {
     pub(crate) fn stop(&self) {
         let _ = self.store.sender.send(Request::Stop(self.token));
     }
+    /// The saved devices and where they were last seen, for the dialer. Empty
+    /// if this session is no longer the active one.
+    pub(crate) fn devices(&self) -> Vec<SavedDevice> {
+        let (sender, receiver) = mpsc::channel();
+        if self
+            .store
+            .sender
+            .send(Request::Devices(self.token, sender))
+            .is_err()
+        {
+            return vec![];
+        }
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap_or_default()
+    }
+}
+
+/// A saved device as the dialer sees it: its id and every address and
+/// listener port it was seen at, newest first.
+pub(crate) struct SavedDevice {
+    pub(crate) id: String,
+    pub(crate) candidates: Vec<(IpAddr, u16)>,
 }
 fn scope(account_id: &str) -> String {
     format!(
@@ -280,6 +304,28 @@ impl Worker {
                 let _ = fs::remove_file(self.path(&scope));
             }
             Request::Record(token, encounter) => self.record(token, encounter),
+            Request::Devices(token, reply) => {
+                let active = self
+                    .active
+                    .as_ref()
+                    .is_some_and(|(_, current)| *current == token);
+                let devices = if active {
+                    self.devices
+                        .iter()
+                        .map(|device| SavedDevice {
+                            id: device.id.clone(),
+                            candidates: device
+                                .candidates
+                                .iter()
+                                .filter_map(|c| Some((c.address.parse().ok()?, c.port)))
+                                .collect(),
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                };
+                let _ = reply.send(devices);
+            }
             #[cfg(test)]
             Request::Snapshot(reply) => {
                 let _ = reply.send((self.devices.clone(), self.writes));

@@ -4115,6 +4115,7 @@ version = "1.3.1"
 dependencies = [
  "axum",
  "futures-util",
+ "hmac",
  "hostname",
  "if-addrs",
  "keyring",

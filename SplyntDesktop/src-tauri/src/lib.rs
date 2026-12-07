@@ -1,5 +1,6 @@
 pub mod audiomuse;
 mod connect;
+mod connect_handshake;
 mod connect_known;
 mod diagnostics;
 mod lyrics_index;

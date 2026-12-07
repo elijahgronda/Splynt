@@ -1,17 +1,20 @@
-use crate::connect_known::{Discovery, Encounter, Session as KnownSession, Store as KnownStore};
+use crate::connect_handshake::{self as handshake, Hello};
+use crate::connect_known::{
+    Discovery, Encounter, SavedDevice, Session as KnownSession, Store as KnownStore,
+};
 use mdns_sd::{DaemonEvent, RecvTimeoutError, ServiceDaemon, ServiceEvent, ServiceInfo};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{ErrorKind, Read, Write},
-    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, LockResult, Mutex, MutexGuard, OnceLock,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -19,6 +22,15 @@ use std::{
 use tauri::{AppHandle, Emitter};
 
 const SERVICE_TYPE: &str = "_spliceconnect._tcp.local.";
+/// Fixed so a device on another network can be dialed at an address saved
+/// earlier. An OS-assigned port changed on every launch, so a saved one was
+/// always stale. Taken by something else, the listener falls back to one.
+pub(crate) const LISTENER_PORT: u16 = 47821;
+const SAVED_DIAL_INTERVAL: Duration = Duration::from_secs(30);
+const SAVED_DIAL_TIMEOUT: Duration = Duration::from_millis(1500);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// A saved device that answered with a wrong proof is on another account.
+const REJECTED_PROOF_BACKOFF: Duration = Duration::from_secs(600);
 const MAX_CONNECTIONS: usize = 64;
 const MAX_PENDING_COMMANDS: usize = 256;
 const MAX_HANDOFF_TRACKS: usize = 1_000;
@@ -326,6 +338,37 @@ struct WireMessage {
         skip_serializing_if = "Option::is_none"
     )]
     discovery: Option<Discovery>,
+    /// Only on a saved-address handshake frame, whose `authentication` is
+    /// empty. See "Saved-address connections" in WIRE-V1.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hello: Option<Hello>,
+}
+
+/// One connection's write half and the `authentication` its frames carry:
+/// the fingerprint on a v1 connection, or the session token a saved-address
+/// handshake produced. A frame arriving on it must carry the same value.
+struct Link {
+    stream: Mutex<TcpStream>,
+    token: String,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    /// Dialed at a DNS-SD result.
+    Discovered,
+    /// Accepted with the v1 fingerprint.
+    Accepted,
+    /// Accepted through the saved-address handshake.
+    SavedAccepted,
+    /// Dialed at a saved address, through the handshake.
+    SavedDialed,
+}
+
+impl Link {
+    fn lock(&self) -> LockResult<MutexGuard<'_, TcpStream>> {
+        self.stream.lock()
+    }
 }
 
 struct PeerEntry {
@@ -370,10 +413,10 @@ struct Runtime {
     peers: Mutex<HashMap<String, PeerEntry>>,
     peer_queues: Mutex<HashMap<String, ConnectQueue>>,
     commands: Mutex<Vec<DeliveredCommand>>,
-    routes: Mutex<HashMap<String, Arc<Mutex<TcpStream>>>>,
+    routes: Mutex<HashMap<String, Arc<Link>>>,
     service_routes: Mutex<HashMap<String, String>>,
     discovered: Mutex<HashMap<String, DiscoveredService>>,
-    connections: Mutex<Vec<Arc<Mutex<TcpStream>>>>,
+    connections: Mutex<Vec<Arc<Link>>>,
     clock_samples: Mutex<HashMap<String, Vec<ClockSample>>>,
     pending_probes: Mutex<HashMap<String, PendingProbe>>,
     /// Frames that arrived and could not be read, and when that was last
@@ -384,6 +427,11 @@ struct Runtime {
     mdns: ServiceDaemon,
     known_session: Option<KnownSession>,
     discovery: Mutex<Option<Discovery>>,
+    /// Set when this device's addresses change, so the saved-address dialer
+    /// runs again soon instead of waiting out its 30 s interval.
+    dial_soon: AtomicBool,
+    /// Saved devices that failed the handshake, and when.
+    rejected_saved: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Default)]
@@ -412,7 +460,7 @@ impl SplyntConnectState {
         } else {
             "Linux"
         };
-        let listener = TcpListener::bind("0.0.0.0:0")
+        let listener = bind_listener()
             .map_err(|error| format!("Splynt Connect could not open a local listener: {error}"))?;
         let port = listener
             .local_addr()
@@ -471,6 +519,8 @@ impl SplyntConnectState {
             mdns,
             known_session: known_store().map(|store| store.activate(account_id)),
             discovery: Mutex::new(None),
+            dial_soon: AtomicBool::new(false),
+            rejected_saved: Mutex::new(HashMap::new()),
         });
         *self
             .0
@@ -480,6 +530,7 @@ impl SplyntConnectState {
         start_address_monitor(runtime.clone(), port);
         start_listener(runtime.clone(), listener);
         start_browser(runtime.clone(), instance_name)?;
+        start_saved_dialer(runtime.clone());
         start_heartbeat(runtime);
         Ok(())
     }
@@ -625,6 +676,7 @@ pub(crate) fn send_connect_command(
         &WireMessage {
             kind: "command".to_string(),
             authentication: runtime.authentication.clone(),
+            hello: None,
             discovery: None,
             peer: None,
             command: Some(command),
@@ -655,6 +707,7 @@ fn start_address_monitor(runtime: Arc<Runtime>, port: u16) {
             if let Ok(mut value) = runtime.discovery.lock() {
                 *value = snapshot;
             }
+            runtime.dial_soon.store(true, Ordering::Relaxed);
         };
         refresh();
         let Some(monitor) = monitor else { return };
@@ -682,7 +735,8 @@ fn start_listener(runtime: Arc<Runtime>, listener: TcpListener) {
                     if !runtime.alive.load(Ordering::SeqCst) {
                         break;
                     }
-                    adopt_stream(runtime.clone(), stream, None);
+                    let runtime = runtime.clone();
+                    thread::spawn(move || negotiate_inbound(runtime, stream));
                 }
                 Err(_) => {
                     if !runtime.alive.load(Ordering::SeqCst) {
@@ -774,7 +828,15 @@ fn start_browser(runtime: Arc<Runtime>, local_instance: String) -> Result<(), St
             }
             for (fullname, socket) in attempts {
                 if let Ok(stream) = TcpStream::connect_timeout(&socket, Duration::from_secs(2)) {
-                    adopt_stream(runtime.clone(), stream, Some(fullname));
+                    let token = runtime.authentication.clone();
+                    adopt_stream(
+                        runtime.clone(),
+                        stream,
+                        Some(fullname),
+                        token,
+                        Origin::Discovered,
+                        Vec::new(),
+                    );
                 }
             }
         }
@@ -799,7 +861,7 @@ fn start_heartbeat(runtime: Arc<Runtime>) {
 /// during a group session means a session that starts already has an offset
 /// instead of spending its first seconds measuring one.
 fn probe_clocks(runtime: &Arc<Runtime>) {
-    let targets: Vec<(String, Arc<Mutex<TcpStream>>)> = match runtime.routes.lock() {
+    let targets: Vec<(String, Arc<Link>)> = match runtime.routes.lock() {
         Ok(routes) => routes
             .iter()
             .map(|(peer_id, writer)| (peer_id.clone(), writer.clone()))
@@ -825,6 +887,7 @@ fn probe_clocks(runtime: &Arc<Runtime>) {
             &WireMessage {
                 kind: "command".to_string(),
                 authentication: runtime.authentication.clone(),
+                hello: None,
                 discovery: None,
                 peer: None,
                 command: Some(ConnectCommand {
@@ -913,7 +976,7 @@ fn best_clock_offsets(runtime: &Arc<Runtime>) -> HashMap<String, f64> {
         .collect()
 }
 
-fn adopt_stream(runtime: Arc<Runtime>, stream: TcpStream, source: Option<String>) {
+fn prepare_stream(stream: &TcpStream) {
     // On Windows and macOS an accepted socket inherits the listener's
     // non-blocking mode. A non-blocking socket ignores the read timeout, so
     // `read_connection` would get WouldBlock back at once and spin a core per
@@ -925,10 +988,27 @@ fn adopt_stream(runtime: Arc<Runtime>, stream: TcpStream, source: Option<String>
     // indefinitely. Frames are a few hundred bytes, so five seconds of no
     // progress means the peer is gone, not slow.
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+}
+
+/// Registers a connection that has already passed authentication and starts
+/// reading it. `pending` is whatever arrived before that, still unread.
+fn adopt_stream(
+    runtime: Arc<Runtime>,
+    stream: TcpStream,
+    source: Option<String>,
+    token: String,
+    origin: Origin,
+    pending: Vec<u8>,
+) {
+    prepare_stream(&stream);
     let Ok(writer_stream) = stream.try_clone() else {
         return;
     };
-    let writer = Arc::new(Mutex::new(writer_stream));
+    let writer = Arc::new(Link {
+        stream: Mutex::new(writer_stream),
+        token,
+        origin,
+    });
     if let Ok(mut connections) = runtime.connections.lock() {
         if connections.len() >= MAX_CONNECTIONS {
             return;
@@ -936,53 +1016,408 @@ fn adopt_stream(runtime: Arc<Runtime>, stream: TcpStream, source: Option<String>
         connections.push(writer.clone());
     }
     send_state(&runtime, &writer);
-    thread::spawn(move || read_connection(runtime, stream, writer, source));
+    thread::spawn(move || read_connection(runtime, stream, writer, source, pending));
+}
+
+/// Binds the fixed port, or any port if something else holds it. A restart
+/// of Connect can race the old listener thread's release of the port, so the
+/// fixed one gets a few tries first.
+fn bind_listener() -> std::io::Result<TcpListener> {
+    for _ in 0..5 {
+        if let Ok(listener) = TcpListener::bind(("0.0.0.0", LISTENER_PORT)) {
+            return Ok(listener);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    TcpListener::bind("0.0.0.0:0")
+}
+
+/// Reads one newline-terminated frame from a connection that is not adopted
+/// yet, keeping anything after it in `buffer`.
+fn read_frame(stream: &mut TcpStream, buffer: &mut Vec<u8>, deadline: Instant) -> Option<Vec<u8>> {
+    let mut chunk = [0_u8; 4_096];
+    loop {
+        if let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            let mut frame: Vec<u8> = buffer.drain(..=newline).collect();
+            frame.pop();
+            return Some(frame);
+        }
+        if buffer.len() > MAX_BUFFERED_FRAME || Instant::now() >= deadline {
+            return None;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return None,
+            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn read_hello(stream: &mut TcpStream, buffer: &mut Vec<u8>, deadline: Instant) -> Option<Hello> {
+    let frame = read_frame(stream, buffer, deadline)?;
+    let message = serde_json::from_slice::<WireMessage>(&frame).ok()?;
+    (message.kind == "hello").then_some(message.hello).flatten()
+}
+
+fn write_hello(stream: &mut TcpStream, hello: Hello) -> bool {
+    let message = WireMessage {
+        kind: "hello".to_string(),
+        authentication: String::new(),
+        peer: None,
+        command: None,
+        discovery: None,
+        hello: Some(hello),
+    };
+    let Ok(mut bytes) = serde_json::to_vec(&message) else {
+        return false;
+    };
+    bytes.push(b'\n');
+    stream.write_all(&bytes).is_ok()
+}
+
+fn local_device_id(runtime: &Runtime) -> String {
+    runtime
+        .local_peer
+        .lock()
+        .map(|peer| peer.id.clone())
+        .unwrap_or_default()
+}
+
+fn saved_event(event: &str, peer: &str) {
+    let mut detail = serde_json::Map::new();
+    detail.insert("peer".into(), Value::from(peer));
+    crate::diagnostics::log_detail(event, detail);
+}
+
+/// An accepted connection says nothing until the dialer's first frame shows
+/// what it is. A v1 state frame with this account's fingerprint is adopted
+/// as before. A `hello` runs the listener's half of the saved-address
+/// handshake. Anything else is closed. Before 1.3.1 this side sent its state,
+/// fingerprint included, to anything that connected.
+fn negotiate_inbound(runtime: Arc<Runtime>, mut stream: TcpStream) {
+    prepare_stream(&stream);
+    if !runtime.alive.load(Ordering::SeqCst) {
+        return;
+    }
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut buffer = Vec::new();
+    let Some(frame) = read_frame(&mut stream, &mut buffer, deadline) else {
+        return;
+    };
+    let message = match serde_json::from_slice::<WireMessage>(&frame) {
+        Ok(message) => message,
+        Err(_) => {
+            note_undecodable_frame(&runtime, &frame);
+            return;
+        }
+    };
+    if message.kind != "hello" {
+        if message.authentication != runtime.authentication {
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
+        let mut pending = frame;
+        pending.push(b'\n');
+        pending.extend_from_slice(&buffer);
+        let token = runtime.authentication.clone();
+        adopt_stream(runtime, stream, None, token, Origin::Accepted, pending);
+        return;
+    }
+    let Some(offer) = message.hello.filter(|hello| hello.valid("offer")) else {
+        return;
+    };
+    let local_id = local_device_id(&runtime);
+    let listener_nonce = handshake::nonce();
+    if !write_hello(
+        &mut stream,
+        Hello::new("challenge", &local_id, &listener_nonce, None),
+    ) {
+        return;
+    }
+    let Some(proof) = read_hello(&mut stream, &mut buffer, deadline).filter(|hello| {
+        hello.valid("proof") && hello.device_id == offer.device_id && hello.nonce == offer.nonce
+    }) else {
+        return;
+    };
+    let derive = |label| {
+        handshake::derive(
+            &runtime.authentication,
+            label,
+            &offer.nonce,
+            &listener_nonce,
+            &offer.device_id,
+            &local_id,
+        )
+    };
+    if !proof
+        .proof
+        .as_deref()
+        .is_some_and(|value| handshake::same(value, &derive("dialer")))
+    {
+        saved_event("connect_saved_refused", &offer.device_id);
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    }
+    if !write_hello(
+        &mut stream,
+        Hello::new(
+            "accept",
+            &local_id,
+            &listener_nonce,
+            Some(derive("listener")),
+        ),
+    ) {
+        return;
+    }
+    saved_event("connect_saved_accepted", &offer.device_id);
+    let token = derive("session");
+    adopt_stream(runtime, stream, None, token, Origin::SavedAccepted, buffer);
+}
+
+enum SavedDial {
+    Connected,
+    /// The device answered but its proof was wrong: another account.
+    Rejected,
+    Unreachable,
+}
+
+/// The dialer's half of the handshake, at one saved address.
+fn dial_saved(runtime: &Arc<Runtime>, device_id: &str, socket: SocketAddr) -> SavedDial {
+    let Ok(mut stream) = TcpStream::connect_timeout(&socket, SAVED_DIAL_TIMEOUT) else {
+        return SavedDial::Unreachable;
+    };
+    prepare_stream(&stream);
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut buffer = Vec::new();
+    let local_id = local_device_id(runtime);
+    let dialer_nonce = handshake::nonce();
+    if !write_hello(
+        &mut stream,
+        Hello::new("offer", &local_id, &dialer_nonce, None),
+    ) {
+        return SavedDial::Unreachable;
+    }
+    // A different device at this address now. It gets no proof.
+    let Some(challenge) = read_hello(&mut stream, &mut buffer, deadline)
+        .filter(|hello| hello.valid("challenge") && hello.device_id == device_id)
+    else {
+        let _ = stream.shutdown(Shutdown::Both);
+        return SavedDial::Unreachable;
+    };
+    let derive = |label| {
+        handshake::derive(
+            &runtime.authentication,
+            label,
+            &dialer_nonce,
+            &challenge.nonce,
+            &local_id,
+            device_id,
+        )
+    };
+    if !write_hello(
+        &mut stream,
+        Hello::new("proof", &local_id, &dialer_nonce, Some(derive("dialer"))),
+    ) {
+        return SavedDial::Unreachable;
+    }
+    let accepted = read_hello(&mut stream, &mut buffer, deadline).is_some_and(|hello| {
+        hello.valid("accept")
+            && hello.device_id == device_id
+            && hello.nonce == challenge.nonce
+            && hello
+                .proof
+                .as_deref()
+                .is_some_and(|value| handshake::same(value, &derive("listener")))
+    });
+    if !accepted {
+        let _ = stream.shutdown(Shutdown::Both);
+        return SavedDial::Rejected;
+    }
+    adopt_stream(
+        runtime.clone(),
+        stream,
+        None,
+        derive("session"),
+        Origin::SavedDialed,
+        buffer,
+    );
+    SavedDial::Connected
+}
+
+/// The order to try a saved device's addresses in: tailnet and other
+/// `100.64.0.0/10` first, then private ranges, then the rest, each at the
+/// fixed port and then at any other port it was seen on.
+fn dial_order(candidates: &[(IpAddr, u16)], own: &HashSet<IpAddr>) -> Vec<SocketAddr> {
+    let rank = |ip: &IpAddr| match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            if a == 100 && (64..128).contains(&b) {
+                0
+            } else if v4.is_private() {
+                1
+            } else {
+                2
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.segments()[0] & 0xfe00 == 0xfc00 {
+                1
+            } else {
+                2
+            }
+        }
+    };
+    let mut addresses: Vec<IpAddr> = Vec::new();
+    for (ip, _) in candidates {
+        if !own.contains(ip) && !addresses.contains(ip) {
+            addresses.push(*ip);
+        }
+    }
+    addresses.sort_by_key(rank);
+    let mut sockets = Vec::new();
+    for ip in addresses {
+        sockets.push(SocketAddr::new(ip, LISTENER_PORT));
+        for (candidate, port) in candidates {
+            let socket = SocketAddr::new(ip, *port);
+            if candidate == &ip && *port != LISTENER_PORT && !sockets.contains(&socket) {
+                sockets.push(socket);
+            }
+        }
+    }
+    sockets
+}
+
+/// Dials saved devices DNS-SD cannot see, every 30 s and soon after this
+/// device's addresses change. The first round waits a few seconds so a
+/// device on the same network is found the ordinary way first.
+fn start_saved_dialer(runtime: Arc<Runtime>) {
+    thread::spawn(move || {
+        let started = Instant::now();
+        let mut last_round: Option<Instant> = None;
+        while runtime.alive.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_secs(1));
+            let due = match last_round {
+                None => started.elapsed() >= Duration::from_secs(5),
+                Some(at) => {
+                    at.elapsed() >= SAVED_DIAL_INTERVAL
+                        || (at.elapsed() >= Duration::from_secs(3)
+                            && runtime.dial_soon.swap(false, Ordering::Relaxed))
+                }
+            };
+            if due {
+                last_round = Some(Instant::now());
+                dial_saved_devices(&runtime);
+            }
+        }
+    });
+}
+
+fn dial_saved_devices(runtime: &Arc<Runtime>) {
+    let Some(session) = &runtime.known_session else {
+        return;
+    };
+    let local_id = local_device_id(runtime);
+    let own: HashSet<IpAddr> = runtime
+        .discovery
+        .lock()
+        .ok()
+        .and_then(|value| value.clone())
+        .map(|discovery| {
+            discovery
+                .addresses
+                .iter()
+                .filter_map(|address| address.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let devices: Vec<SavedDevice> = session.devices();
+    for device in devices {
+        if !runtime.alive.load(Ordering::Relaxed) {
+            return;
+        }
+        let live = runtime
+            .peers
+            .lock()
+            .map(|peers| peers.contains_key(&device.id))
+            .unwrap_or(true);
+        let rejected = runtime
+            .rejected_saved
+            .lock()
+            .ok()
+            .and_then(|values| values.get(&device.id).copied())
+            .is_some_and(|at| at.elapsed() < REJECTED_PROOF_BACKOFF);
+        if device.id == local_id || live || rejected {
+            continue;
+        }
+        for socket in dial_order(&device.candidates, &own) {
+            match dial_saved(runtime, &device.id, socket) {
+                SavedDial::Connected => {
+                    saved_event("connect_saved_connected", &device.id);
+                    break;
+                }
+                SavedDial::Rejected => {
+                    saved_event("connect_saved_rejected", &device.id);
+                    if let Ok(mut values) = runtime.rejected_saved.lock() {
+                        values.insert(device.id.clone(), Instant::now());
+                    }
+                    break;
+                }
+                SavedDial::Unreachable => {}
+            }
+        }
+    }
 }
 
 fn read_connection(
     runtime: Arc<Runtime>,
     mut stream: TcpStream,
-    writer: Arc<Mutex<TcpStream>>,
+    writer: Arc<Link>,
     source: Option<String>,
+    pending: Vec<u8>,
 ) {
-    let mut buffer = Vec::new();
+    let mut buffer = pending;
     let mut learned_bonjour = false;
     let mut chunk = [0_u8; 65_536];
-    while runtime.alive.load(Ordering::Relaxed) {
+    loop {
+        // Runs before the first read too, so frames that arrived during
+        // authentication are handled as if they had just come in.
+        for frame in drain_frames(&mut buffer) {
+            // Stamped before the parse, so a clock probe measures the
+            // network rather than this process's JSON decoder.
+            let arrived_at = unix_millis();
+            match serde_json::from_slice::<WireMessage>(&frame) {
+                Ok(message) => handle_wire(
+                    &runtime,
+                    &writer,
+                    source.as_deref(),
+                    &mut learned_bonjour,
+                    message,
+                    arrived_at,
+                ),
+                // A frame that will not parse used to vanish here. That
+                // silence is how a wire incompatibility survived from this
+                // file's first commit: an unreadable invitation and a peer
+                // that never answered wrote the same log, which is to say
+                // none at all.
+                Err(_) => note_undecodable_frame(&runtime, &frame),
+            }
+        }
+        if !runtime.alive.load(Ordering::Relaxed) {
+            break;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => break,
-            Ok(count) => {
-                buffer.extend_from_slice(&chunk[..count]);
-                for frame in drain_frames(&mut buffer) {
-                    // Stamped before the parse, so a clock probe measures the
-                    // network rather than this process's JSON decoder.
-                    let arrived_at = unix_millis();
-                    match serde_json::from_slice::<WireMessage>(&frame) {
-                        Ok(message) => handle_wire(
-                            &runtime,
-                            &writer,
-                            source.as_deref(),
-                            &mut learned_bonjour,
-                            message,
-                            arrived_at,
-                        ),
-                        // A frame that will not parse used to vanish here. That
-                        // silence is how a wire incompatibility survived from
-                        // this file's first commit: an unreadable invitation
-                        // and a peer that never answered wrote the same log,
-                        // which is to say none at all.
-                        Err(_) => note_undecodable_frame(&runtime, &frame),
-                    }
-                }
-            }
+            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
             Err(error)
                 if matches!(
                     error.kind(),
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) =>
-            {
-                continue
-            }
+                ) => {}
             Err(_) => break,
         }
     }
@@ -1021,7 +1456,7 @@ fn drain_frames(buffer: &mut Vec<u8>) -> Vec<Vec<u8>> {
 
 fn learn_device(
     runtime: &Arc<Runtime>,
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Link>,
     source: Option<&str>,
     learned_bonjour: &mut bool,
     peer: &ConnectPeer,
@@ -1044,7 +1479,11 @@ fn learn_device(
                 .collect::<HashMap<_, _>>()
         })
         .unwrap_or_default();
-    if let Some(source) = source {
+    if matches!(writer.origin, Origin::SavedAccepted | Origin::SavedDialed) {
+        // The handshake proved this device is on the account, which is more
+        // than finding it through DNS-SD ever did.
+        *learned_bonjour = true;
+    } else if let Some(source) = source {
         if services.get(source).copied() == remote && remote.is_some() {
             *learned_bonjour = true;
         }
@@ -1074,20 +1513,32 @@ fn learn_device(
         name: peer.name.clone(),
         platform: peer.platform.clone(),
         bonjour: *learned_bonjour,
-        observed: if source.is_some() { remote } else { None },
+        // An inbound connection's source port is the client's, not a
+        // listener's. A saved-address connection is always one this side
+        // dialed, so its remote end is the listener.
+        observed: if source.is_some() || writer.origin == Origin::SavedDialed {
+            remote
+        } else {
+            None
+        },
         discovery,
     });
 }
 
 fn handle_wire(
     runtime: &Arc<Runtime>,
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Link>,
     source: Option<&str>,
     learned_bonjour: &mut bool,
     message: WireMessage,
     arrived_at: f64,
 ) {
-    if message.authentication != runtime.authentication {
+    // A handshake frame on an adopted connection is out of place, and its
+    // empty `authentication` would fail the check below anyway.
+    if message.kind == "hello" {
+        return;
+    }
+    if !handshake::same(&message.authentication, &writer.token) {
         // Another account, or the same account on an older server address.
         // The frame still gets no reply, but the socket closes: left open,
         // every redial kept one more connection and one more thread alive.
@@ -1180,6 +1631,7 @@ fn handle_wire(
                             &WireMessage {
                                 kind: "command".to_string(),
                                 authentication: runtime.authentication.clone(),
+                                hello: None,
                                 discovery: None,
                                 peer: None,
                                 command: Some(ConnectCommand {
@@ -1211,6 +1663,7 @@ fn handle_wire(
                                 &WireMessage {
                                     kind: "command".to_string(),
                                     authentication: runtime.authentication.clone(),
+                                    hello: None,
                                     discovery: None,
                                     peer: None,
                                     command: Some(ConnectCommand {
@@ -1475,11 +1928,11 @@ fn valid_group(group: &ConnectGroup) -> bool {
 /// and outgoing commands, all at once. The write timeout bounds a single slow
 /// socket; taking the snapshot keeps that cost off every other peer.
 fn broadcast_state(runtime: &Arc<Runtime>) {
-    let targets: Vec<Arc<Mutex<TcpStream>>> = match runtime.connections.lock() {
+    let targets: Vec<Arc<Link>> = match runtime.connections.lock() {
         Ok(connections) => connections.clone(),
         Err(poisoned) => poisoned.into_inner().clone(),
     };
-    let mut dead: Vec<Arc<Mutex<TcpStream>>> = Vec::new();
+    let mut dead: Vec<Arc<Link>> = Vec::new();
     for connection in &targets {
         if !send_state(runtime, connection) {
             dead.push(connection.clone());
@@ -1491,8 +1944,7 @@ fn broadcast_state(runtime: &Arc<Runtime>) {
     // A partial write leaves that peer's framing broken, so a failed send
     // retires the socket instead of being retried. The browser thread redials
     // it once the service is seen again.
-    let is_dead =
-        |candidate: &Arc<Mutex<TcpStream>>| dead.iter().any(|gone| Arc::ptr_eq(candidate, gone));
+    let is_dead = |candidate: &Arc<Link>| dead.iter().any(|gone| Arc::ptr_eq(candidate, gone));
     if let Ok(mut connections) = runtime.connections.lock() {
         connections.retain(|candidate| !is_dead(candidate));
     }
@@ -1501,7 +1953,7 @@ fn broadcast_state(runtime: &Arc<Runtime>) {
     }
 }
 
-fn send_state(runtime: &Arc<Runtime>, connection: &Arc<Mutex<TcpStream>>) -> bool {
+fn send_state(runtime: &Arc<Runtime>, connection: &Arc<Link>) -> bool {
     let since_publish = runtime
         .published_at
         .lock()
@@ -1521,6 +1973,7 @@ fn send_state(runtime: &Arc<Runtime>, connection: &Arc<Mutex<TcpStream>>) -> boo
         &WireMessage {
             kind: "state".to_string(),
             authentication: runtime.authentication.clone(),
+            hello: None,
             discovery: runtime
                 .discovery
                 .lock()
@@ -1555,9 +2008,20 @@ fn position_at_send(playback: &ConnectPlayback, since_publish: f64) -> f64 {
     }
 }
 
-fn send_wire(connection: &Arc<Mutex<TcpStream>>, message: &WireMessage) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec(message)
-        .map_err(|_| "Splynt Connect could not encode a message.".to_string())?;
+fn send_wire(connection: &Arc<Link>, message: &WireMessage) -> Result<(), String> {
+    // Callers build frames with the fingerprint. A saved-address connection
+    // carries its session token in that field instead, so the fingerprint
+    // itself never goes out on one.
+    let encoded = if message.authentication == connection.token {
+        serde_json::to_vec(message)
+    } else {
+        serde_json::to_value(message).and_then(|mut value| {
+            value["authentication"] = Value::String(connection.token.clone());
+            serde_json::to_vec(&value)
+        })
+    };
+    let mut bytes =
+        encoded.map_err(|_| "Splynt Connect could not encode a message.".to_string())?;
     bytes.push(b'\n');
     connection
         .lock()
@@ -1597,7 +2061,7 @@ fn announce(event: &str) {
 }
 
 /// The peer a connection belongs to, once it has sent a state frame.
-fn peer_for(runtime: &Arc<Runtime>, writer: &Arc<Mutex<TcpStream>>) -> Option<String> {
+fn peer_for(runtime: &Arc<Runtime>, writer: &Arc<Link>) -> Option<String> {
     runtime.routes.lock().ok().and_then(|routes| {
         routes
             .iter()
@@ -2196,6 +2660,7 @@ mod tests {
         let frame = WireMessage {
             kind: "command".to_string(),
             authentication: "fingerprint".to_string(),
+            hello: None,
             discovery: None,
             peer: None,
             command: Some(ConnectCommand {

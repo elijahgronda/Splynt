@@ -15,12 +15,12 @@ Splynt Connect discovers compatible clients on the same local network, publishes
 
 - DNS-SD service type: `_spliceconnect._tcp.local.`
 - Service name: `Splynt-{deviceID prefix}`, using the first eight device-ID characters with hyphens removed.
-- TCP listener port: dynamically assigned by the OS and advertised through DNS-SD.
+- TCP listener port: `47821`, advertised through DNS-SD. If that port is taken, the OS assigns one and DNS-SD advertises that instead. Clients before desktop 1.3.1 and iOS 3.1.1 always used an OS-assigned port.
 - Transport: plaintext TCP.
 - Frame: one UTF-8 JSON object followed by byte `0x0A`.
 - Receiver chunk maximum: 65,536 bytes.
 - Buffered incomplete-frame limit: 262,144 bytes. A larger unterminated buffer is discarded.
-- On connection readiness, both peers immediately send their current state.
+- On connection readiness, the dialing peer immediately sends its current state. The accepting peer sends nothing until the dialer's first frame arrives: a matching state frame, or a `hello` (see Saved-address connections). Before desktop 1.3.1 and iOS 3.1.1 the accepting peer also sent first, which handed the fingerprint to anything that connected.
 - State heartbeat: every 3 seconds.
 - Peer expiry: 12 seconds after the last valid state received locally.
 
@@ -69,8 +69,64 @@ Keep at most 32 devices per Account and eight candidates per device, with a
 180-day lifetime. Persist observations off the UI thread and checkpoint an
 unchanged device's last-seen time at most hourly. Account removal deletes its
 observations. Saved records do not create live peers, establish device trust,
-or open connections. Listener ports remain dynamic. VPN reconnection remains
-unimplemented pending encrypted device pairing and revocation.
+or open connections by themselves. Saved-address connections below are the
+only path that dials them.
+
+## Saved-address connections
+
+A device found through DNS-SD connects exactly as above. A saved device that
+DNS-SD cannot find, because the two are on different networks joined by a
+VLAN, a VPN or a tailnet, is dialed at its saved addresses. Those connections
+never carry the fingerprint. A saved address can belong to another device by
+now, and v1 would hand it a replayable secret.
+
+Dialing:
+
+- Every 30 seconds while Connect runs, and soon after a network change, try
+  each saved device that is not a live peer.
+- Try its addresses in this order: `100.64.0.0/10` (tailnet and carrier-grade
+  NAT ranges), then private ranges, then the rest. Skip this device's own
+  addresses. Try port `47821` first, then the saved listener port if it
+  differs. Stop at the first address that completes the handshake.
+- Connect timeout 1.5 seconds. Handshake timeout 5 seconds.
+- A device whose proof fails is not dialed again for 10 minutes.
+
+The handshake runs on the new TCP connection before any state frame. Each step
+is one frame with `"kind": "hello"`, an empty `authentication` and a `hello`
+object. A nonce is 32 random bytes as 64 lowercase hex characters.
+
+1. Dialer: `{"version": 2, "stage": "offer", "deviceID": D, "nonce": Nd}`
+2. Listener: `{"version": 2, "stage": "challenge", "deviceID": L, "nonce": Nl}`
+3. Dialer: `{"version": 2, "stage": "proof", "deviceID": D, "nonce": Nd, "proof": Pd}`
+4. Listener checks `Pd`, then sends
+   `{"version": 2, "stage": "accept", "deviceID": L, "nonce": Nl, "proof": Pl}`.
+   A wrong proof closes the connection with no reply.
+5. Dialer checks `Pl`. A wrong proof closes the connection.
+
+`Pd`, `Pl` and the session token are HMAC-SHA256, keyed with the UTF-8 bytes
+of the lowercase-hex fingerprint, over
+`splynt-connect-v2|{label}\n{Nd}\n{Nl}\n{D}\n{L}`, lowercase hex encoded. The
+labels are `dialer`, `listener` and `session`. The dialer proves first, so a
+listener never answers a stranger with something derived from the secret.
+
+After step 5 both sides exchange state as usual. Every frame on that
+connection carries the session token as `authentication` instead of the
+fingerprint. The token is only accepted on the connection that produced it.
+
+This protects the Account secret, not the traffic. Frames are still plaintext
+JSON, so confidentiality comes from the network the connection runs over, such
+as a tailnet's WireGuard tunnel. A v1-only listener cannot read `hello` frames,
+reports them as undecodable, and the dialer times out.
+
+Known answer, with the fingerprint of `music.example.test`, `testuser` and
+`correct horse`
+(`8788aa22cab6738dfc207f6b81618e6a1815da9a91f340ca2c9784d565d610c5`),
+`Nd` = 32 bytes of `0x11`, `Nl` = 32 bytes of `0x22`,
+`D` = `dialer-device` and `L` = `listener-device`:
+
+- `Pd` = `de9cc08a6c060a254ed9fd3b13d94bba2c9bc436b22e384a7b20212986cb1091`
+- `Pl` = `fe078e9fc02e4ca65ce54779bedaa368baae8be1c7f0777888f9363d6518ab52`
+- session = `aa6600aaeab3fb46081ba518925a09191e57d21bdd634346e2d5ef11b4b2b1cc`
 
 ## Wire messages
 
