@@ -22,6 +22,19 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
+### 1.3.1, 2026-12-06
+
+The desktop app now updates itself.
+
+- Splynt checks GitHub for a new version a few seconds after it opens and every
+  six hours after that. When one is out, a banner offers to install it. Splynt
+  closes, updates and opens again. Nothing downloads until Update now is clicked.
+- Works with the Windows installer and the Linux AppImage. The .deb still
+  updates through a manual download, and Mac builds aren't part of releases yet.
+- Every update is signed, and Splynt refuses an installer whose signature
+  doesn't match.
+- 1.3.1 itself has to be installed by hand. Updates after it arrive in the app.
+
 ### 1.3.0, 2026-12-04
 
 A big one. Most of what was iPhone-only is on desktop now, and the CPU leak

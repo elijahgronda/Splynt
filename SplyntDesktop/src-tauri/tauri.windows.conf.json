@@ -13,5 +13,8 @@
         "backgroundColor": "#0d0d0d"
       }
     ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": true
   }
 }

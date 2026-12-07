@@ -11,6 +11,7 @@ import { accentColors, type AppearanceController } from "../hooks/useAppearance"
 import { AudioMuseModal } from "./AudioMuseModal";
 import { usePlayback } from "../hooks/usePlayback";
 import { useDownloads } from "../hooks/useDownloads";
+import { useAppUpdate } from "../hooks/useAppUpdate";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { dedupeAlbums, dedupeArtists, dedupeSearchResults, parseExternalSource, trackMetadataKey } from "../lib/externalSource";
 import { isExternalLiked, mergeExternalLikes, setExternalLiked } from "../lib/externalLikes";
@@ -325,6 +326,7 @@ export function AuthenticatedShell({ appearance, initialToast, library, onConnec
   const [reconnecting, setReconnecting] = useState(false);
   const [leavingSession, setLeavingSession] = useState(false);
   const [toast, setToast] = useState<string | undefined>(initialToast);
+  const appUpdate = useAppUpdate();
   const [panelMode, setPanelMode] = useState<ContextPanelMode>();
   const [fullPlayer, setFullPlayer] = useState(false);
   const [fullPlayerSurface, setFullPlayerSurface] = useState<FullPlayerSurface>("artwork");
@@ -3297,6 +3299,15 @@ export function AuthenticatedShell({ appearance, initialToast, library, onConnec
               {settings.offlineMode
                 ? <button onClick={() => updateSetting("offlineMode", false)} type="button">Go online</button>
                 : <button disabled={reconnecting} onClick={() => void retryConnection()} type="button">{reconnecting ? "Reconnecting…" : "Reconnect"}</button>}
+            </div>
+          )}
+          {appUpdate.update && (
+            <div className="connection-banner connection-banner--update" role="status">
+              <span><strong>Splynt {appUpdate.update.version} is available</strong><small>{appUpdate.error ?? "Splynt closes, updates and opens again. Playback stops while it does."}</small></span>
+              <div className="connection-banner__actions">
+                <button disabled={appUpdate.installing} onClick={appUpdate.dismiss} type="button">Later</button>
+                <button disabled={appUpdate.installing} onClick={() => void appUpdate.install()} type="button">{appUpdate.installing ? "Updating…" : "Update now"}</button>
+              </div>
             </div>
           )}
           {pageError && <div className="page-error" role="alert">{pageError}<button aria-label="Dismiss error" onClick={() => setPageError(undefined)} type="button"><X size={15} /></button></div>}
