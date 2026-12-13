@@ -820,10 +820,16 @@ export function usePlayback(storageScope = "default", options: PlaybackOptions =
   useEffect(() => {
     if (!audio() || !current || mirrorRef.current) return;
     if (alreadyPlaying.current === index) {
-      // The audio for this index is the element we just adopted.
       alreadyPlaying.current = undefined;
-      setError(undefined);
-      return;
+      // The audio for this index is the element we just adopted, or the song
+      // a handoff started. A handoff swaps in its full queue a moment later,
+      // and if the queue arrived before the stream URL, this re-run cancelled
+      // the load still in flight. Nothing played, and pressing play then
+      // reloaded the song from 0:00. So skip only when the element holds it.
+      if (slotSongs.current[activeSlot.current]?.id === current.id) {
+        setError(undefined);
+        return;
+      }
     }
     const slot = activeSlot.current;
     const element = freshElement(slot);
