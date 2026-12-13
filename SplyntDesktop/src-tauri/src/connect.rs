@@ -622,12 +622,13 @@ pub(crate) fn connect_snapshot(state: tauri::State<'_, SplyntConnectState>) -> C
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     peers.retain(|_, entry| entry.received_at >= cutoff);
     let mut values: Vec<_> = peers.values().map(|entry| entry.peer.clone()).collect();
+    // By name only. Putting the playing device first made the whole list
+    // reorder every time playback moved.
     values.sort_by(|left, right| {
-        right
-            .playback
-            .is_playing
-            .cmp(&left.playback.is_playing)
-            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
     });
     let live: Vec<String> = peers.keys().cloned().collect();
     drop(peers);
