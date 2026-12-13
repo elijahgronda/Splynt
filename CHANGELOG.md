@@ -33,6 +33,8 @@ Fixes:
   resume a song that was paused, and taking playback back from another device
   could skip to the next song and play it. Splynt pauses any playback it didn't
   start now, and writes `playback_unrequested_blocked` to its log when it does.
+- The green "Playing on" strip is the bottom edge of the player now, with its
+  rounded corners, instead of a separate bar floating under it.
 - Another device that connects to Splynt Connect gets nothing back until it
   shows it's signed in to the same account. Before, anything that connected was
   sent this computer's playback state.
