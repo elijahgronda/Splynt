@@ -532,11 +532,6 @@ function ConnectPanel({ canHandoff, groupId, localPlaying, onMoveHere, onMoveToD
         </span>
         <i className={snapshot.isAvailable ? "connect-dot connect-dot--online" : "connect-dot"} />
       </button>
-      {canHandoff && !remoteDeviceId && snapshot.peers.length > 0 && (
-        <button className={groupId ? "group-session group-session--active" : "group-session"} onClick={groupId ? onStopGroup : onStartGroup} type="button">
-          <MonitorSpeaker size={18} /><span><strong>{groupId ? "End group session" : `Play on all ${snapshot.peers.length + 1} devices`}</strong><small>{groupId ? "This computer is keeping the group in sync." : "Start a synchronized session with the players below."}</small></span>
-        </button>
-      )}
       {snapshot.peers.length ? snapshot.peers.map((peer) => {
         const role = roleBadge(peer, remoteDeviceId, groupId);
         return (
@@ -588,6 +583,13 @@ function ConnectPanel({ canHandoff, groupId, localPlaying, onMoveHere, onMoveToD
         </section>
         );
       }) : <PanelEmpty icon={MonitorSpeaker} text="No other Splynt players found on this network." />}
+      {/* Below the devices, as on the iPhone. It only shows while this computer
+          plays, and above the list its coming and going moved every row. */}
+      {canHandoff && !remoteDeviceId && snapshot.peers.length > 0 && (
+        <button className={groupId ? "group-session group-session--active" : "group-session"} onClick={groupId ? onStopGroup : onStartGroup} type="button">
+          <MonitorSpeaker size={18} /><span><strong>{groupId ? "End group session" : `Play on all ${snapshot.peers.length + 1} devices`}</strong><small>{groupId ? "This computer is keeping the group in sync." : "Start a synchronized session with the players below."}</small></span>
+        </button>
+      )}
     </div>
   );
 }

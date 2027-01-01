@@ -22,6 +22,18 @@ First version of Splynt in the terminal!!
 
 ## Desktop
 
+### 1.3.2, unreleased
+
+Fixes:
+
+- Moving playback to this computer keeps the song playing from the same spot.
+  When the rest of the queue arrived before the song itself, the song never
+  loaded, so the app sat paused and pressing play started it over from 0:00.
+- Devices in the Connect panel stay in alphabetical order instead of jumping
+  around whenever playback moves.
+- "Play on all devices" sits below the device list, so it no longer pushes
+  every device down when it appears.
+
 ### 1.3.1, 2026-12-07
 
 The desktop app updates itself now, Splynt Connect reaches devices on another
